@@ -38,18 +38,29 @@ export async function GET() {
 
     return NextResponse.json(
       {
-        withdrawals: withdrawals.map((w) => ({
-          id: w.id,
-          userId: w.userId,
-          userPhone: w.user.phone ?? w.user.email,
-          bkashPhone: w.bkashPhone,
-          tokensAmount: w.tokensAmount,
-          bdtAmount: w.bdtAmount.toString(),
-          status: w.status,
-          bkashTrxId: w.bkashTrxId,
-          createdAt: w.createdAt,
-          updatedAt: w.updatedAt,
-        })),
+        withdrawals: withdrawals.map((w) => {
+          const tokensRequested =
+            w.tokensRequested > 0 ? w.tokensRequested : w.tokensAmount;
+          const feeTokens = w.tokensRequested > 0 ? w.feeTokens : 0;
+          const netTokens =
+            w.tokensRequested > 0 ? w.netTokens : w.tokensAmount;
+
+          return {
+            id: w.id,
+            userId: w.userId,
+            userPhone: w.user.phone ?? w.user.email,
+            bkashPhone: w.bkashPhone,
+            tokensAmount: w.tokensAmount,
+            tokensRequested,
+            feeTokens,
+            netTokens,
+            bdtAmount: w.bdtAmount.toString(),
+            status: w.status,
+            bkashTrxId: w.bkashTrxId,
+            createdAt: w.createdAt,
+            updatedAt: w.updatedAt,
+          };
+        }),
       },
       { status: 200 }
     );
@@ -96,9 +107,12 @@ export async function PATCH(request: NextRequest) {
             id: string;
             userId: string;
             tokensAmount: number;
+            tokensRequested: number;
+            feeTokens: number;
+            netTokens: number;
             status: string;
           }>
-        >`SELECT id, "userId", "tokensAmount", status::text as status FROM "WithdrawalRequest" WHERE id = ${withdrawalId} FOR UPDATE`;
+        >`SELECT id, "userId", "tokensAmount", "tokensRequested", "feeTokens", "netTokens", status::text as status FROM "WithdrawalRequest" WHERE id = ${withdrawalId} FOR UPDATE`;
 
         const withdrawal = lockedRows[0];
         if (!withdrawal) {
@@ -137,22 +151,58 @@ export async function PATCH(request: NextRequest) {
           },
         });
 
-        const ledger = await executeLedgerEntry(tx, {
-          userId: withdrawal.userId,
-          type: "WITHDRAWAL_REFUND",
-          amountTokens: withdrawal.tokensAmount,
-          idempotencyKey: `withdraw_refund_${withdrawalId}`,
-          referenceType: "WITHDRAWAL",
-          referenceId: withdrawalId,
-          metadata: { adminId: auth.user.id },
-        });
+        let refundedBalance: number;
+        if (withdrawal.tokensRequested > 0) {
+          const lockRefund = await executeLedgerEntry(tx, {
+            userId: withdrawal.userId,
+            type: "WITHDRAWAL_REFUND",
+            amountTokens: withdrawal.netTokens,
+            idempotencyKey: `wd_refund_lock_${withdrawalId}`,
+            referenceType: "WITHDRAWAL",
+            referenceId: withdrawalId,
+            metadata: {
+              adminId: auth.user.id,
+              component: "netTokens",
+              tokensRequested: withdrawal.tokensRequested,
+            },
+          });
+          refundedBalance = lockRefund.availableTokens;
+
+          if (withdrawal.feeTokens > 0) {
+            const feeRefund = await executeLedgerEntry(tx, {
+              userId: withdrawal.userId,
+              type: "WITHDRAWAL_REFUND",
+              amountTokens: withdrawal.feeTokens,
+              idempotencyKey: `wd_refund_fee_${withdrawalId}`,
+              referenceType: "WITHDRAWAL",
+              referenceId: withdrawalId,
+              metadata: {
+                adminId: auth.user.id,
+                component: "feeTokens",
+                tokensRequested: withdrawal.tokensRequested,
+              },
+            });
+            refundedBalance = feeRefund.availableTokens;
+          }
+        } else {
+          const ledger = await executeLedgerEntry(tx, {
+            userId: withdrawal.userId,
+            type: "WITHDRAWAL_REFUND",
+            amountTokens: withdrawal.tokensAmount,
+            idempotencyKey: `withdraw_refund_${withdrawalId}`,
+            referenceType: "WITHDRAWAL",
+            referenceId: withdrawalId,
+            metadata: { adminId: auth.user.id },
+          });
+          refundedBalance = ledger.availableTokens;
+        }
 
         return {
           withdrawal: {
             ...updated,
             bdtAmount: updated.bdtAmount.toString(),
           },
-          refundedBalance: ledger.availableTokens,
+          refundedBalance,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }

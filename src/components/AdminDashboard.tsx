@@ -25,6 +25,9 @@ interface AdminWithdrawalItem {
   userPhone: string;
   bkashPhone: string;
   tokensAmount: number;
+  tokensRequested?: number;
+  feeTokens?: number;
+  netTokens?: number;
   bdtAmount: string;
   status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "REJECTED";
   bkashTrxId: string | null;
@@ -465,9 +468,14 @@ export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
           ) : activeTab === "withdrawals" ? (
             <div>
               <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-slate-900">
-                  Worker bKash Withdrawal Queue
-                </h2>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Worker bKash Withdrawal Queue
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Minimum: 2,000 Tokens · Flat Fee: -50 Tokens · Send exact Net BDT via bKash
+                  </p>
+                </div>
                 <span className="text-xs text-slate-500">
                   Showing {withdrawals.length} recent records
                 </span>
@@ -479,80 +487,108 @@ export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {withdrawals.map((w) => (
-                    <div
-                      key={w.id}
-                      className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-slate-900">
-                            {w.bkashPhone}
-                          </span>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              w.status === "PENDING"
-                                ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
-                                : w.status === "COMPLETED"
-                                  ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
-                                  : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
-                            }`}
-                          >
-                            {w.status === "COMPLETED" ? "PAID" : w.status}
-                          </span>
-                        </div>
-                        <p className="text-slate-600">
-                          User: <span className="font-medium text-slate-900">{w.userPhone}</span> ·{" "}
-                          {w.tokensAmount.toLocaleString()} tokens →{" "}
-                          <span className="font-semibold text-slate-900">
-                            {w.bdtAmount} BDT
-                          </span>
-                        </p>
-                        {w.bkashTrxId && (
-                          <p className="font-mono text-emerald-700">
-                            Paid TrxID: {w.bkashTrxId}
+                  {withdrawals.map((w) => {
+                    const grossTokens =
+                      w.tokensRequested && w.tokensRequested > 0
+                        ? w.tokensRequested
+                        : w.tokensAmount;
+                    const feeTokens =
+                      w.tokensRequested && w.tokensRequested > 0
+                        ? (w.feeTokens ?? 50)
+                        : 0;
+                    const netTokens =
+                      w.tokensRequested && w.tokensRequested > 0
+                        ? (w.netTokens ?? Math.max(0, grossTokens - feeTokens))
+                        : w.tokensAmount;
+
+                    return (
+                      <div
+                        key={w.id}
+                        className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-slate-900">
+                              {w.bkashPhone}
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                w.status === "PENDING"
+                                  ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                  : w.status === "COMPLETED"
+                                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                    : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                              }`}
+                            >
+                              {w.status === "COMPLETED" ? "PAID" : w.status}
+                            </span>
+                          </div>
+                          <p className="text-slate-600">
+                            User:{" "}
+                            <span className="font-medium text-slate-900">
+                              {w.userPhone}
+                            </span>
                           </p>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="rounded-md bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200">
+                              Gross Debited: {grossTokens.toLocaleString()} Tokens
+                            </span>
+                            <span className="rounded-md bg-rose-50 px-2 py-0.5 font-medium text-rose-700 ring-1 ring-rose-200">
+                              Flat Fee: {feeTokens > 0 ? `-${feeTokens}` : "0"} Tokens
+                            </span>
+                            <span className="rounded-md bg-white px-2 py-0.5 font-medium text-slate-800 ring-1 ring-slate-200">
+                              Net Payout Tokens: {netTokens.toLocaleString()} Tokens
+                            </span>
+                            <span className="rounded-md bg-indigo-50 px-2.5 py-0.5 font-bold text-indigo-700 ring-1 ring-indigo-200">
+                              Net BDT to Send via bKash: ৳{w.bdtAmount} BDT
+                            </span>
+                          </div>
+                          {w.bkashTrxId && (
+                            <p className="font-mono text-emerald-700">
+                              Paid TrxID: {w.bkashTrxId}
+                            </p>
+                          )}
+                        </div>
+
+                        {w.status === "PENDING" && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="bKash TrxID (6-20 chars)"
+                              value={trxInputs[w.id] ?? ""}
+                              onChange={(e) =>
+                                setTrxInputs((prev) => ({
+                                  ...prev,
+                                  [w.id]: e.target.value,
+                                }))
+                              }
+                              className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyId === w.id}
+                              onClick={() =>
+                                handleWithdrawalAction(w.id, "MARK_PAID")
+                              }
+                              className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              {busyId === w.id ? "Saving..." : "Mark Paid"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === w.id}
+                              onClick={() =>
+                                handleWithdrawalAction(w.id, "REJECT")
+                              }
+                              className="rounded-lg border border-rose-200 bg-white px-3.5 py-2 font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              Reject &amp; Refund
+                            </button>
+                          </div>
                         )}
                       </div>
-
-                      {w.status === "PENDING" && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            placeholder="bKash TrxID (6-20 chars)"
-                            value={trxInputs[w.id] ?? ""}
-                            onChange={(e) =>
-                              setTrxInputs((prev) => ({
-                                ...prev,
-                                [w.id]: e.target.value,
-                              }))
-                            }
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                          />
-                          <button
-                            type="button"
-                            disabled={busyId === w.id}
-                            onClick={() =>
-                              handleWithdrawalAction(w.id, "MARK_PAID")
-                            }
-                            className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
-                          >
-                            {busyId === w.id ? "Saving..." : "Mark Paid"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === w.id}
-                            onClick={() =>
-                              handleWithdrawalAction(w.id, "REJECT")
-                            }
-                            className="rounded-lg border border-rose-200 bg-white px-3.5 py-2 font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            Reject &amp; Refund
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

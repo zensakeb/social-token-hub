@@ -5,6 +5,14 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { RiskDisclosureDocument } from "@/lib/compliance/risk-disclosure";
 import {
+  CAMPAIGN_FEE_CAP_TOKENS,
+  CAMPAIGN_FEE_PERCENT,
+  MIN_WITHDRAWAL_TOKENS,
+  WITHDRAWAL_FLAT_FEE_TOKENS,
+  calculateCampaignFee,
+  calculateWithdrawalBreakdown,
+} from "@/lib/economics";
+import {
   detectPlatformFromUrl,
   type DetectedPlatform,
 } from "@/lib/validation";
@@ -50,8 +58,10 @@ interface CampaignItem {
   description: string;
   rewardTokens: number;
   feeTokens: number;
+  platformFeeTokens?: number;
   totalTasks: number;
   completedTasks: number;
+  escrowTokens?: number;
   lockedTokens: number;
   status: string;
   createdAt: string;
@@ -75,6 +85,9 @@ interface WithdrawalItem {
   id: string;
   bkashPhone: string;
   tokensAmount: number;
+  tokensRequested?: number;
+  feeTokens?: number;
+  netTokens?: number;
   bdtAmount: string;
   status: string;
   bkashTrxId: string | null;
@@ -84,8 +97,10 @@ interface WithdrawalItem {
 interface HubConfig {
   tokenToBdtRate: number;
   platformFeePercent: number;
+  platformFeeCapTokens?: number;
   signupBonusTokens: number;
   minWithdrawalTokens: number;
+  withdrawalFeeTokens?: number;
   bkashMerchantNumber: string;
 }
 
@@ -234,9 +249,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [config, setConfig] = useState<HubConfig>({
     tokenToBdtRate: 0.1,
-    platformFeePercent: 15,
+    platformFeePercent: CAMPAIGN_FEE_PERCENT,
+    platformFeeCapTokens: CAMPAIGN_FEE_CAP_TOKENS,
     signupBonusTokens: 500,
-    minWithdrawalTokens: 200,
+    minWithdrawalTokens: MIN_WITHDRAWAL_TOKENS,
+    withdrawalFeeTokens: WITHDRAWAL_FLAT_FEE_TOKENS,
     bkashMerchantNumber: "01XXXXXXXXX",
   });
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
@@ -288,7 +305,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
   // Withdrawal form state
   const [bkashPhone, setBkashPhone] = useState("");
-  const [withdrawTokens, setWithdrawTokens] = useState(200);
+  const [withdrawTokens, setWithdrawTokens] = useState(MIN_WITHDRAWAL_TOKENS);
   const [withdrawOtpCode, setWithdrawOtpCode] = useState("");
   const [withdrawOtpCooldown, setWithdrawOtpCooldown] = useState(0);
 
@@ -466,19 +483,25 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     return () => clearInterval(timer);
   }, [depositOtpCooldown, withdrawOtpCooldown]);
 
-  const safeReward = Math.max(0, rewardTokens);
-  const safeTasks = Math.max(0, totalTasks);
-  const basePool = safeReward * safeTasks;
-  const perTaskFee = Math.ceil((safeReward * config.platformFeePercent) / 100);
-  const estimatedFee = perTaskFee * safeTasks;
-  const estimatedLock = basePool + estimatedFee;
+  const safeReward = Math.max(0, Number.isFinite(rewardTokens) ? rewardTokens : 0);
+  const safeTasks = Math.max(0, Number.isFinite(totalTasks) ? totalTasks : 0);
+  const campaignBreakdown = calculateCampaignFee(safeReward * safeTasks);
+  const basePool = campaignBreakdown.rewardPool;
+  const estimatedFee = campaignBreakdown.platformFee;
+  const estimatedLock = campaignBreakdown.totalLocked;
+  const isCampaignFeeCapped = campaignBreakdown.isCapped;
   const remainingAfterLock = (user?.availableTokens ?? 0) - estimatedLock;
   const availableBdt = (
     (user?.availableTokens ?? 0) * config.tokenToBdtRate
   ).toFixed(2);
-  const estimatedBdt = (
-    Math.max(0, withdrawTokens) * config.tokenToBdtRate
-  ).toFixed(2);
+  const safeWithdrawTokens = Math.max(
+    0,
+    Number.isFinite(withdrawTokens) ? Math.trunc(withdrawTokens) : 0
+  );
+  const withdrawalBreakdown = calculateWithdrawalBreakdown(
+    safeWithdrawTokens,
+    config.tokenToBdtRate
+  );
   const estimatedDepositTokens = Math.round(
     Math.max(0, depositBdt) / config.tokenToBdtRate
   );
@@ -727,7 +750,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         },
         body: JSON.stringify({
           bkashPhone,
-          tokensAmount: withdrawTokens,
+          tokensRequested: withdrawTokens,
           otpCode: withdrawOtpCode,
         }),
       });
@@ -744,7 +767,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       setHistoryTab("withdrawals");
       setBanner({
         type: "success",
-        text: `bKash withdrawal queued (${data.withdrawal.bdtAmount} BDT to ${data.withdrawal.bkashPhone}).`,
+        text: `bKash withdrawal queued (${data.withdrawal.bdtAmount} BDT net payout to ${data.withdrawal.bkashPhone}; ${data.withdrawal.feeTokens ?? WITHDRAWAL_FLAT_FEE_TOKENS} token fee applied).`,
       });
       await loadData();
     } finally {
@@ -1806,19 +1829,32 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       Live Cost Breakdown
                     </h3>
                     <p className="mt-1 text-xs text-slate-500">
-                      Calculated at {config.platformFeePercent}% platform fee.
+                      Calculated at {config.platformFeePercent}% of reward pool
+                      (capped at{" "}
+                      {(
+                        config.platformFeeCapTokens ?? CAMPAIGN_FEE_CAP_TOKENS
+                      ).toLocaleString()}{" "}
+                      tokens max per post).
                     </p>
 
                     <dl className="mt-5 space-y-3 text-xs">
                       <div className="flex items-center justify-between">
-                        <dt className="text-slate-600">Reward Pool</dt>
+                        <dt className="text-slate-600">
+                          Reward Pool ({safeReward.toLocaleString()} ×{" "}
+                          {safeTasks.toLocaleString()})
+                        </dt>
                         <dd className="font-semibold text-slate-900">
                           {basePool.toLocaleString()} tokens
                         </dd>
                       </div>
-                      <div className="flex items-center justify-between">
-                        <dt className="text-slate-600">
-                          Platform Fee ({perTaskFee}/task)
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <dt className="flex flex-wrap items-center gap-1.5 text-slate-600">
+                          <span>Platform Fee ({config.platformFeePercent}%)</span>
+                          {isCampaignFeeCapped && (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                              Capped at 1,000 tokens max
+                            </span>
+                          )}
                         </dt>
                         <dd className="font-semibold text-slate-900">
                           {estimatedFee.toLocaleString()} tokens
@@ -1826,7 +1862,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       </div>
                       <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-sm">
                         <dt className="font-bold text-slate-900">
-                          Total Token Lock
+                          Total Tokens Required
                         </dt>
                         <dd className="font-bold text-indigo-600">
                           {estimatedLock.toLocaleString()} tokens
@@ -2013,12 +2049,16 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
                   {/* Right Card: Withdraw to bKash */}
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-lg font-bold text-slate-900">
                         Withdraw to bKash
                       </h2>
                       <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
-                        Min {config.minWithdrawalTokens} tokens
+                        Minimum:{" "}
+                        {(
+                          config.minWithdrawalTokens ?? MIN_WITHDRAWAL_TOKENS
+                        ).toLocaleString()}{" "}
+                        Tokens
                       </span>
                     </div>
 
@@ -2035,7 +2075,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         </p>
                       </div>
                       <span className="text-xs font-medium text-slate-500">
-                        1 token = {config.tokenToBdtRate} BDT
+                        1 token = {config.tokenToBdtRate} BDT · Flat{" "}
+                        {config.withdrawalFeeTokens ??
+                          WITHDRAWAL_FLAT_FEE_TOKENS}{" "}
+                        token fee
                       </span>
                     </div>
 
@@ -2058,12 +2101,19 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Tokens to Withdraw
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Gross Tokens to Withdraw
+                          </label>
+                          <span className="text-[11px] font-medium text-slate-500">
+                            Min: 2,000 Tokens
+                          </span>
+                        </div>
                         <input
                           type="number"
-                          min={config.minWithdrawalTokens}
+                          min={
+                            config.minWithdrawalTokens ?? MIN_WITHDRAWAL_TOKENS
+                          }
                           max={1000000}
                           step={1}
                           required
@@ -2073,16 +2123,45 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                           }
                           className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                         />
+                        {!withdrawalBreakdown.meetsMinimum && (
+                          <p className="mt-1 text-[11px] font-medium text-rose-600">
+                            Minimum withdrawal is 2,000 tokens.
+                          </p>
+                        )}
                       </div>
 
-                      <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-2.5 text-xs">
-                        <span className="text-slate-600">
-                          Estimated bKash Payout
-                        </span>
-                        <span className="font-bold text-indigo-700">
-                          ৳{estimatedBdt} BDT
-                        </span>
-                      </div>
+                      <dl className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50 p-4 text-xs">
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-600">
+                            Gross Tokens Debited
+                          </dt>
+                          <dd className="font-semibold text-slate-900">
+                            {withdrawalBreakdown.tokensRequested.toLocaleString()}{" "}
+                            Tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-600">Flat Fee</dt>
+                          <dd className="font-semibold text-rose-600">
+                            -{withdrawalBreakdown.feeTokens} Tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-600">Net Payout Tokens</dt>
+                          <dd className="font-semibold text-slate-900">
+                            {withdrawalBreakdown.netTokens.toLocaleString()}{" "}
+                            Tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-slate-200 pt-2 text-sm">
+                          <dt className="font-bold text-slate-900">
+                            Net BDT to Send via bKash
+                          </dt>
+                          <dd className="font-bold text-indigo-700">
+                            ৳{withdrawalBreakdown.bdtAmount} BDT
+                          </dd>
+                        </div>
+                      </dl>
 
                       <div>
                         <div className="flex items-center justify-between">
@@ -2241,42 +2320,69 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                             <th className="py-3 pr-4 font-semibold">
                               bKash Number
                             </th>
-                            <th className="py-3 pr-4 font-semibold">Tokens</th>
-                            <th className="py-3 pr-4 font-semibold">Payout</th>
+                            <th className="py-3 pr-4 font-semibold">Gross</th>
+                            <th className="py-3 pr-4 font-semibold">Fee</th>
+                            <th className="py-3 pr-4 font-semibold">Net</th>
+                            <th className="py-3 pr-4 font-semibold">
+                              Net Payout
+                            </th>
                             <th className="py-3 pr-4 font-semibold">TrxID</th>
                             <th className="py-3 font-semibold">Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {withdrawals.map((w) => (
-                            <tr key={w.id}>
-                              <td className="py-3.5 pr-4 font-mono font-semibold text-slate-900">
-                                {w.bkashPhone}
-                              </td>
-                              <td className="py-3.5 pr-4 font-medium text-slate-700">
-                                {w.tokensAmount.toLocaleString()}
-                              </td>
-                              <td className="py-3.5 pr-4 font-semibold text-indigo-700">
-                                ৳{w.bdtAmount} BDT
-                              </td>
-                              <td className="py-3.5 pr-4 font-mono text-slate-600">
-                                {w.bkashTrxId || "—"}
-                              </td>
-                              <td className="py-3.5">
-                                <span
-                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                    w.status === "PENDING"
-                                      ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
-                                      : w.status === "COMPLETED"
-                                        ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
-                                        : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
-                                  }`}
-                                >
-                                  {w.status === "COMPLETED" ? "PAID" : w.status}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
+                          {withdrawals.map((w) => {
+                            const gross =
+                              w.tokensRequested && w.tokensRequested > 0
+                                ? w.tokensRequested
+                                : w.tokensAmount;
+                            const fee =
+                              w.tokensRequested && w.tokensRequested > 0
+                                ? (w.feeTokens ?? WITHDRAWAL_FLAT_FEE_TOKENS)
+                                : 0;
+                            const net =
+                              w.tokensRequested && w.tokensRequested > 0
+                                ? (w.netTokens ?? Math.max(0, gross - fee))
+                                : w.tokensAmount;
+
+                            return (
+                              <tr key={w.id}>
+                                <td className="py-3.5 pr-4 font-mono font-semibold text-slate-900">
+                                  {w.bkashPhone}
+                                </td>
+                                <td className="py-3.5 pr-4 font-medium text-slate-700">
+                                  {gross.toLocaleString()}
+                                </td>
+                                <td className="py-3.5 pr-4 font-medium text-rose-600">
+                                  {fee > 0 ? `-${fee}` : "0"}
+                                </td>
+                                <td className="py-3.5 pr-4 font-medium text-slate-900">
+                                  {net.toLocaleString()}
+                                </td>
+                                <td className="py-3.5 pr-4 font-semibold text-indigo-700">
+                                  ৳{w.bdtAmount} BDT
+                                </td>
+                                <td className="py-3.5 pr-4 font-mono text-slate-600">
+                                  {w.bkashTrxId || "—"}
+                                </td>
+                                <td className="py-3.5">
+                                  <span
+                                    className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      w.status === "PENDING"
+                                        ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                        : w.status === "COMPLETED"
+                                          ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                          : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                                    }`}
+                                  >
+                                    {w.status === "COMPLETED"
+                                      ? "PAID"
+                                      : w.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

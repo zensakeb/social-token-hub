@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isCurrentTermsVersion } from "@/lib/compliance/risk-disclosure";
+import { MIN_WITHDRAWAL_TOKENS } from "@/lib/economics";
 
 const BD_PHONE_REGEX = /^(?:\+?88)?(01[3-9]\d{8})$/;
 
@@ -235,16 +236,25 @@ export const createCampaignSchema = z.preprocess((input) => {
   };
 }, rawCreateCampaignSchema);
 
-export const createWithdrawalSchema = z.object({
+const rawCreateWithdrawalSchema = z.object({
   bkashPhone: bdPhoneSchema,
-  tokensAmount: z.coerce
+  tokensRequested: z.coerce
     .number()
     .int("Withdrawal amount must be a whole number of tokens")
-    .min(1, "Withdrawal amount must be positive")
+    .min(MIN_WITHDRAWAL_TOKENS, "Minimum withdrawal is 2,000 tokens.")
     .max(1000000, "Maximum withdrawal is 1,000,000 tokens"),
   otpCode: otpCodeSchema,
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
+
+export const createWithdrawalSchema = z.preprocess((input) => {
+  if (!input || typeof input !== "object") return input;
+  const obj = input as Record<string, unknown>;
+  return {
+    ...obj,
+    tokensRequested: obj.tokensRequested ?? obj.tokensAmount,
+  };
+}, rawCreateWithdrawalSchema);
 
 export const completeTaskSchema = z.object({
   campaignId: z.string().trim().min(1, "campaignId is required"),

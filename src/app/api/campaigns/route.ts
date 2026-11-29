@@ -4,6 +4,11 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser, getSession } from "@/lib/auth";
 import { getEnv } from "@/lib/env";
 import {
+  CAMPAIGN_FEE_CAP_TOKENS,
+  CAMPAIGN_FEE_PERCENT,
+  calculateCampaignFee,
+} from "@/lib/economics";
+import {
   InsufficientBalanceError,
   executeLedgerEntry,
 } from "@/lib/ledger";
@@ -55,8 +60,10 @@ export async function GET() {
           description: c.description,
           rewardTokens: c.rewardTokens,
           feeTokens: c.feeTokens,
+          platformFeeTokens: c.platformFeeTokens,
           totalTasks: c.totalTasks,
           completedTasks: c.completedTasks,
+          escrowTokens: c.escrowTokens,
           lockedTokens: c.lockedTokens,
           status: c.status,
           createdAt: c.createdAt,
@@ -65,7 +72,8 @@ export async function GET() {
           hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
         })),
         config: {
-          platformFeePercent: env.PLATFORM_FEE_PERCENT,
+          platformFeePercent: CAMPAIGN_FEE_PERCENT,
+          platformFeeCapTokens: CAMPAIGN_FEE_CAP_TOKENS,
           tokenToBdtRate: env.TOKEN_TO_BDT_RATE,
         },
       },
@@ -139,9 +147,8 @@ export async function POST(request: NextRequest) {
       crypto.randomUUID();
     const scopedIdempotencyKey = `campaign-lock:${user.id}:${rawKey}`;
 
-    const env = getEnv();
-    const feeTokens = Math.ceil((rewardTokens * env.PLATFORM_FEE_PERCENT) / 100);
-    const lockedTokens = (rewardTokens + feeTokens) * totalTasks;
+    const rewardPool = rewardTokens * totalTasks;
+    const { platformFee, totalLocked } = calculateCampaignFee(rewardPool);
 
     const txResult = await prisma.$transaction(
       async (tx) => {
@@ -166,7 +173,7 @@ export async function POST(request: NextRequest) {
         const ledger = await executeLedgerEntry(tx, {
           userId: user.id,
           type: "CAMPAIGN_LOCK",
-          amountTokens: -lockedTokens,
+          amountTokens: -totalLocked,
           idempotencyKey: scopedIdempotencyKey,
           referenceType: "CAMPAIGN",
           referenceId: campaignId,
@@ -177,10 +184,34 @@ export async function POST(request: NextRequest) {
             targetUrl,
             description,
             rewardTokens,
-            feeTokens,
+            rewardPool,
+            platformFeeTokens: platformFee,
+            totalLocked,
             totalTasks,
           },
         });
+
+        const adminUser = await tx.user.findFirst({
+          where: { role: "ADMIN" },
+          orderBy: { createdAt: "asc" },
+          select: { id: true },
+        });
+
+        if (adminUser && platformFee > 0) {
+          await executeLedgerEntry(tx, {
+            userId: adminUser.id,
+            type: "PLATFORM_FEE",
+            amountTokens: platformFee,
+            idempotencyKey: `platform_fee_campaign_${campaignId}`,
+            referenceType: "CAMPAIGN",
+            referenceId: campaignId,
+            metadata: {
+              buyerId: user.id,
+              rewardPool,
+              platformFee,
+            },
+          });
+        }
 
         const campaign = await tx.campaign.create({
           data: {
@@ -192,10 +223,12 @@ export async function POST(request: NextRequest) {
             targetUrl,
             description,
             rewardTokens,
-            feeTokens,
+            feeTokens: platformFee,
+            platformFeeTokens: platformFee,
             totalTasks,
             completedTasks: 0,
-            lockedTokens,
+            escrowTokens: rewardPool,
+            lockedTokens: totalLocked,
             status: "ACTIVE",
           },
         });

@@ -56,6 +56,8 @@ enum LedgerEntryType {
   TASK_CLAWBACK
   PLATFORM_FEE
   WITHDRAWAL_HOLD
+  WITHDRAWAL_LOCK
+  WITHDRAWAL_FEE
   WITHDRAWAL_COMPLETE
   WITHDRAWAL_REFUND
   ADJUSTMENT
@@ -131,11 +133,13 @@ model Campaign {
   actionType     CampaignActionType
   targetUrl      String
   description    String             @default("")
-  rewardTokens   Int
-  feeTokens      Int
-  totalTasks     Int
-  completedTasks Int                @default(0)
-  lockedTokens   Int
+  rewardTokens      Int
+  feeTokens         Int
+  platformFeeTokens Int                @default(0)
+  totalTasks        Int
+  completedTasks    Int                @default(0)
+  escrowTokens      Int                @default(0)
+  lockedTokens      Int
   status         CampaignStatus     @default(ACTIVE)
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
@@ -197,11 +201,14 @@ model LedgerEntry {
 }
 
 model WithdrawalRequest {
-  id           String           @id @default(uuid())
-  userId       String
-  bkashPhone   String
-  tokensAmount Int
-  bdtAmount    Decimal          @db.Decimal(12, 2)
+  id              String           @id @default(uuid())
+  userId          String
+  bkashPhone      String
+  tokensAmount    Int
+  tokensRequested Int              @default(0)
+  feeTokens       Int              @default(50)
+  netTokens       Int              @default(0)
+  bdtAmount       Decimal          @db.Decimal(12, 2)
   status       WithdrawalStatus @default(PENDING)
   bkashTrxId   String?          @unique
   createdAt    DateTime         @default(now())

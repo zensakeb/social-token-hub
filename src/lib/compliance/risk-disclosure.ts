@@ -48,28 +48,29 @@ export const RISK_DISCLOSURE: RiskDisclosureDocument = {
       summary:
         "External social networks operate independently and may modify APIs, remove actions, or restrict accounts.",
       details: [
-        "FOLLOW, LIKE, and COMMENT actions are subject to the terms and enforcement policies of the target third-party platform.",
+        "LIKE, COMMENT, SHARE, and FOLLOW actions are subject to the terms and enforcement policies of the target third-party platform.",
         "Social Token Hub cannot guarantee permanent retention of third-party engagement metrics after task verification.",
       ],
     },
     {
       id: "campaign-escrow-fees",
-      title: "3. Campaign Token Locking & Non-Refundable Platform Fees",
+      title: "3. Campaign Token Locking & 10% Capped Platform Fee",
       summary:
-        "Creating a campaign atomically locks reward tokens plus platform fees from your available balance.",
+        "Creating a campaign atomically locks the reward pool plus a 10% platform fee (capped at 1,000 tokens max per post).",
       details: [
-        "Full campaign budget (rewardTokens * totalTasks + feeTokens) is locked upfront via row-locked database transactions.",
-        "Completed task payouts and accrued platform fees are irreversible once settled in the ledger.",
+        "Campaign reward pool (rewardTokens * totalTasks) plus a 10% platform fee capped at 1,000 tokens maximum per post (min(ceil(rewardPool * 0.10), 1000)) is locked upfront via row-locked database transactions.",
+        "The reward pool funds worker task escrow, and completed task payouts and platform fees are irreversible once settled in the ledger.",
       ],
     },
     {
       id: "bkash-withdrawals",
-      title: "4. bKash Withdrawal Processing & Compliance Holds",
+      title: "4. bKash Withdrawal Rules (2,000 Minimum & 50-Token Fee)",
       summary:
-        "Withdrawals are subject to recipient verification, automated fraud checks, and manual compliance review.",
+        "Withdrawals require at least 2,000 tokens, deduct a flat 50-token processing fee, and undergo recipient and compliance checks.",
       details: [
+        "The minimum withdrawal request is 2,000 tokens. A flat 50-token processing fee applies per request, and the remaining net tokens (tokensRequested - 50) convert to BDT for bKash settlement.",
         "You are solely responsible for providing an active, accurate bKash personal wallet number (01XXXXXXXXX).",
-        "Requests enter PENDING status with tokens held immediately; suspicious or mismatched activity may delay or reject settlement.",
+        "Requests enter PENDING status with net payout and fee tokens debited immediately; if rejected by an admin, the full requested amount (net tokens plus the 50-token fee) is refunded to your balance.",
       ],
     },
   ],

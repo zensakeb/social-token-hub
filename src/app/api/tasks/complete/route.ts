@@ -93,12 +93,14 @@ export async function POST(request: NextRequest) {
             buyerId: string;
             rewardTokens: number;
             feeTokens: number;
+            platformFeeTokens: number;
             totalTasks: number;
             completedTasks: number;
+            escrowTokens: number;
             lockedTokens: number;
             status: string;
           }>
-        >`SELECT id, "buyerId", "rewardTokens", "feeTokens", "totalTasks", "completedTasks", "lockedTokens", status::text as status FROM "Campaign" WHERE id = ${campaignId} FOR UPDATE`;
+        >`SELECT id, "buyerId", "rewardTokens", "feeTokens", "platformFeeTokens", "totalTasks", "completedTasks", "escrowTokens", "lockedTokens", status::text as status FROM "Campaign" WHERE id = ${campaignId} FOR UPDATE`;
 
         const campaign = lockedCampaigns[0];
         if (!campaign) {
@@ -123,8 +125,19 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const totalPerTaskCost = campaign.rewardTokens + campaign.feeTokens;
-        if (campaign.lockedTokens < totalPerTaskCost) {
+        const usesEscrowPool = campaign.escrowTokens > 0;
+        const totalPerTaskCost = usesEscrowPool
+          ? campaign.rewardTokens
+          : campaign.rewardTokens + campaign.feeTokens;
+
+        if (usesEscrowPool) {
+          if (campaign.escrowTokens < campaign.rewardTokens) {
+            throw new TaskClaimRuleError(
+              "Campaign has insufficient escrow tokens remaining",
+              400
+            );
+          }
+        } else if (campaign.lockedTokens < totalPerTaskCost) {
           throw new TaskClaimRuleError(
             "Campaign has insufficient locked tokens remaining",
             400
@@ -149,7 +162,10 @@ export async function POST(request: NextRequest) {
           where: { id: campaignId },
           data: {
             completedTasks: nextCompletedTasks,
-            lockedTokens: campaign.lockedTokens - totalPerTaskCost,
+            escrowTokens: usesEscrowPool
+              ? campaign.escrowTokens - campaign.rewardTokens
+              : campaign.escrowTokens,
+            lockedTokens: Math.max(0, campaign.lockedTokens - totalPerTaskCost),
             status: nextStatus,
           },
         });
@@ -164,22 +180,24 @@ export async function POST(request: NextRequest) {
           metadata: { campaignId, socialHandle, proofUrl },
         });
 
-        const adminUser = await tx.user.findFirst({
-          where: { role: "ADMIN" },
-          orderBy: { createdAt: "asc" },
-          select: { id: true },
-        });
-
-        if (adminUser && campaign.feeTokens > 0) {
-          await executeLedgerEntry(tx, {
-            userId: adminUser.id,
-            type: "PLATFORM_FEE",
-            amountTokens: campaign.feeTokens,
-            idempotencyKey: `platform_fee_${claim.id}`,
-            referenceType: "TASK_CLAIM",
-            referenceId: claim.id,
-            metadata: { campaignId, workerId: session.userId },
+        if (!usesEscrowPool && campaign.feeTokens > 0) {
+          const adminUser = await tx.user.findFirst({
+            where: { role: "ADMIN" },
+            orderBy: { createdAt: "asc" },
+            select: { id: true },
           });
+
+          if (adminUser) {
+            await executeLedgerEntry(tx, {
+              userId: adminUser.id,
+              type: "PLATFORM_FEE",
+              amountTokens: campaign.feeTokens,
+              idempotencyKey: `platform_fee_${claim.id}`,
+              referenceType: "TASK_CLAIM",
+              referenceId: claim.id,
+              metadata: { campaignId, workerId: session.userId },
+            });
+          }
         }
 
         return {

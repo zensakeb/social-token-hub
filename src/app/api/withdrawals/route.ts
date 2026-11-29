@@ -1,10 +1,17 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  MIN_WITHDRAWAL_TOKENS,
+  WITHDRAWAL_FLAT_FEE_TOKENS,
+  calculateWithdrawalBreakdown,
+} from "@/lib/economics";
 import { getEnv } from "@/lib/env";
 import {
   InsufficientBalanceError,
+  LedgerAccountNotFoundError,
   executeLedgerEntry,
 } from "@/lib/ledger";
 import { verifyAndConsumeEmailOtp } from "@/lib/otp";
@@ -13,6 +20,16 @@ import { createWithdrawalSchema } from "@/lib/validation";
 
 const WITHDRAWAL_LIMIT = 3;
 const WITHDRAWAL_WINDOW_MS = 60 * 60 * 1000;
+
+function deriveRequestId(userId: string, clientKey?: string): string {
+  if (!clientKey) {
+    return crypto.randomUUID();
+  }
+  const hex = createHash("sha256")
+    .update(`${userId}:${clientKey}`)
+    .digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 export async function GET() {
   await connection();
@@ -34,12 +51,22 @@ export async function GET() {
 
     return NextResponse.json(
       {
-        withdrawals: withdrawals.map((w) => ({
-          ...w,
-          bdtAmount: w.bdtAmount.toString(),
-        })),
+        withdrawals: withdrawals.map((w) => {
+          const gross = w.tokensRequested > 0 ? w.tokensRequested : w.tokensAmount;
+          const fee = w.tokensRequested > 0 ? w.feeTokens : 0;
+          const net = w.tokensRequested > 0 ? w.netTokens : w.tokensAmount;
+          return {
+            ...w,
+            tokensRequested: gross,
+            feeTokens: fee,
+            netTokens: net,
+            bdtAmount: w.bdtAmount.toString(),
+          };
+        }),
         availableTokens: user.availableTokens,
         tokenToBdtRate: env.TOKEN_TO_BDT_RATE,
+        minWithdrawalTokens: MIN_WITHDRAWAL_TOKENS,
+        withdrawalFeeTokens: WITHDRAWAL_FLAT_FEE_TOKENS,
       },
       { status: 200 }
     );
@@ -96,7 +123,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         {
-          error: "Validation failed",
+          error: parsed.error.issues[0]?.message || "Validation failed",
           details: parsed.error.issues.map((i) => ({
             field: i.path.join("."),
             message: i.message,
@@ -106,43 +133,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { bkashPhone, tokensAmount, otpCode } = parsed.data;
+    const { bkashPhone, tokensRequested, otpCode } = parsed.data;
     const env = getEnv();
 
-    if (tokensAmount < env.MIN_WITHDRAWAL_TOKENS) {
+    if (tokensRequested < MIN_WITHDRAWAL_TOKENS) {
       return NextResponse.json(
         {
-          error: `Minimum withdrawal is ${env.MIN_WITHDRAWAL_TOKENS} tokens`,
+          error: "Minimum withdrawal is 2,000 tokens.",
         },
         { status: 400 }
       );
     }
 
-    const rawKey =
+    const clientIdempotencyKey =
       parsed.data.idempotencyKey ??
-      request.headers.get("idempotency-key")?.trim() ??
-      crypto.randomUUID();
-    const scopedIdempotencyKey = `withdrawal-hold:${user.id}:${rawKey}`;
+      request.headers.get("idempotency-key")?.trim();
+    const requestId = deriveRequestId(user.id, clientIdempotencyKey);
+    const lockIdempotencyKey = `wd_lock_${requestId}`;
+    const feeIdempotencyKey = `wd_fee_${requestId}`;
 
-    const bdtAmount = (tokensAmount * env.TOKEN_TO_BDT_RATE).toFixed(2);
+    const { feeTokens, netTokens, bdtAmount } = calculateWithdrawalBreakdown(
+      tokensRequested,
+      env.TOKEN_TO_BDT_RATE
+    );
 
     const txResult = await prisma.$transaction(
       async (tx) => {
-        const existingLedger = await tx.ledgerEntry.findUnique({
-          where: { idempotencyKey: scopedIdempotencyKey },
+        const existingLock = await tx.ledgerEntry.findUnique({
+          where: { idempotencyKey: lockIdempotencyKey },
         });
 
-        if (existingLedger?.referenceId) {
+        if (existingLock?.referenceId) {
           const existingWithdrawal = await tx.withdrawalRequest.findUnique({
-            where: { id: existingLedger.referenceId },
+            where: { id: existingLock.referenceId },
           });
           if (existingWithdrawal) {
+            const existingFee = await tx.ledgerEntry.findUnique({
+              where: { idempotencyKey: feeIdempotencyKey },
+            });
             return {
               withdrawal: {
                 ...existingWithdrawal,
                 bdtAmount: existingWithdrawal.bdtAmount.toString(),
               },
-              availableTokens: existingLedger.balanceAfter,
+              availableTokens:
+                existingFee?.balanceAfter ?? existingLock.balanceAfter,
               deduplicated: true,
             };
           }
@@ -156,23 +191,61 @@ export async function POST(request: NextRequest) {
           return { otpError: otpCheck };
         }
 
-        const withdrawalId = crypto.randomUUID();
-        const ledger = await executeLedgerEntry(tx, {
+        const lockedUsers = await tx.$queryRaw<
+          Array<{ id: string; availableTokens: number }>
+        >`SELECT id, "availableTokens" FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+        const lockedUser = lockedUsers[0];
+        if (!lockedUser) {
+          throw new LedgerAccountNotFoundError(user.id);
+        }
+        if (lockedUser.availableTokens < tokensRequested) {
+          throw new InsufficientBalanceError(
+            lockedUser.availableTokens,
+            tokensRequested
+          );
+        }
+
+        await executeLedgerEntry(tx, {
           userId: user.id,
-          type: "WITHDRAWAL_HOLD",
-          amountTokens: -tokensAmount,
-          idempotencyKey: scopedIdempotencyKey,
+          type: "WITHDRAWAL_LOCK",
+          amountTokens: -netTokens,
+          idempotencyKey: lockIdempotencyKey,
           referenceType: "WITHDRAWAL",
-          referenceId: withdrawalId,
-          metadata: { bkashPhone, tokensAmount, bdtAmount },
+          referenceId: requestId,
+          metadata: {
+            bkashPhone,
+            tokensRequested,
+            feeTokens,
+            netTokens,
+            bdtAmount,
+          },
+        });
+
+        const feeLedger = await executeLedgerEntry(tx, {
+          userId: user.id,
+          type: "WITHDRAWAL_FEE",
+          amountTokens: -feeTokens,
+          idempotencyKey: feeIdempotencyKey,
+          referenceType: "WITHDRAWAL",
+          referenceId: requestId,
+          metadata: {
+            bkashPhone,
+            tokensRequested,
+            feeTokens,
+            netTokens,
+            bdtAmount,
+          },
         });
 
         const withdrawal = await tx.withdrawalRequest.create({
           data: {
-            id: withdrawalId,
+            id: requestId,
             userId: user.id,
             bkashPhone,
-            tokensAmount,
+            tokensAmount: tokensRequested,
+            tokensRequested,
+            feeTokens,
+            netTokens,
             bdtAmount,
             status: "PENDING",
           },
@@ -183,7 +256,7 @@ export async function POST(request: NextRequest) {
             ...withdrawal,
             bdtAmount: withdrawal.bdtAmount.toString(),
           },
-          availableTokens: ledger.availableTokens,
+          availableTokens: feeLedger.availableTokens,
           deduplicated: false,
         };
       },

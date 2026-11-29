@@ -49,6 +49,47 @@ export default function TermsPage() {
           </p>
         </div>
 
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-6 shadow-xs sm:p-8">
+          <h2 className="text-base font-bold text-emerald-950 sm:text-lg">
+            Fee &amp; Payout Schedule
+          </h2>
+          <div className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-3">
+            <div className="rounded-xl border border-emerald-200/80 bg-white p-4">
+              <p className="font-semibold uppercase tracking-wider text-slate-500">
+                Campaign Fee
+              </p>
+              <p className="mt-1 text-base font-bold text-slate-900">
+                10% of Reward Pool
+              </p>
+              <p className="mt-1 text-slate-600">
+                Capped at 1,000 tokens max per post.
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200/80 bg-white p-4">
+              <p className="font-semibold uppercase tracking-wider text-slate-500">
+                Minimum Withdrawal
+              </p>
+              <p className="mt-1 text-base font-bold text-slate-900">
+                2,000 Tokens
+              </p>
+              <p className="mt-1 text-slate-600">
+                Required minimum per bKash payout request.
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200/80 bg-white p-4">
+              <p className="font-semibold uppercase tracking-wider text-slate-500">
+                Withdrawal Fee
+              </p>
+              <p className="mt-1 text-base font-bold text-slate-900">
+                50 Tokens Flat
+              </p>
+              <p className="mt-1 text-slate-600">
+                Net payout = (Tokens Requested - 50) converted to BDT.
+              </p>
+            </div>
+          </div>
+        </section>
+
         <div className="space-y-4">
           {RISK_DISCLOSURE.sections.map((section) => (
             <section
