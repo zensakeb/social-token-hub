@@ -18,6 +18,7 @@ export interface AuthenticatedUser {
   phone: string;
   role: UserRole;
   availableTokens: number;
+  isSuspended: boolean;
   createdAt: Date;
 }
 
@@ -118,6 +119,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
       phone: true,
       role: true,
       availableTokens: true,
+      isSuspended: true,
       createdAt: true,
     },
   });
@@ -139,6 +141,7 @@ export async function requireAdminUser(): Promise<
       phone: true,
       role: true,
       availableTokens: true,
+      isSuspended: true,
       createdAt: true,
     },
   });

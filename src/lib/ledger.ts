@@ -44,6 +44,7 @@ export interface LedgerMutationInput {
   referenceType?: string;
   referenceId?: string;
   metadata?: Prisma.InputJsonValue;
+  allowNegativeBalance?: boolean;
 }
 
 export interface LedgerMutationResult {
@@ -96,7 +97,7 @@ export async function executeLedgerEntry(
   }
 
   const nextBalance = lockedUser.availableTokens + input.amountTokens;
-  if (nextBalance < 0) {
+  if (!input.allowNegativeBalance && nextBalance < 0) {
     throw new InsufficientBalanceError(
       lockedUser.availableTokens,
       Math.abs(input.amountTokens)

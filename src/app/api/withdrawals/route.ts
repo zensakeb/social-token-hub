@@ -7,7 +7,14 @@ import {
   InsufficientBalanceError,
   executeLedgerEntry,
 } from "@/lib/ledger";
+import {
+  checkRateLimit,
+  rateLimitExceededResponse,
+} from "@/lib/rate-limit";
 import { createWithdrawalSchema } from "@/lib/validation";
+
+const WITHDRAWAL_LIMIT = 3;
+const WITHDRAWAL_WINDOW_MS = 60 * 60 * 1000;
 
 export async function GET() {
   await connection();
@@ -54,6 +61,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 }
+      );
+    }
+
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "Account is suspended and cannot request withdrawals" },
+        { status: 403 }
+      );
+    }
+
+    const rateLimit = checkRateLimit({
+      key: `withdrawals:user:${user.id}`,
+      limit: WITHDRAWAL_LIMIT,
+      windowMs: WITHDRAWAL_WINDOW_MS,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitExceededResponse(
+        rateLimit.retryAfterSeconds,
+        "withdrawal requests"
       );
     }
 

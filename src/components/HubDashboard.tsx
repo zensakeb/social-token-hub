@@ -12,6 +12,7 @@ interface UserInfo {
   phone: string;
   role: UserRole;
   availableTokens: number;
+  isSuspended?: boolean;
   createdAt: string;
 }
 
@@ -713,9 +714,16 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                   <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
                     Account Wallet
                   </h2>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-                    {user.role}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {user.isSuspended && (
+                      <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300">
+                        Suspended
+                      </span>
+                    )}
+                    <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                      {user.role}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">

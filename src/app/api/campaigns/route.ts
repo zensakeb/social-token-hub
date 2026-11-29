@@ -78,6 +78,12 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "Account is suspended" },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json().catch(() => null);
     const parsed = createCampaignSchema.safeParse(body);

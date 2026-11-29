@@ -136,3 +136,12 @@ export const adminWithdrawalActionSchema = z
       path: ["bkashTrxId"],
     }
   );
+
+export const adminClawbackSchema = z.object({
+  claimId: z.string().trim().min(1, "claimId is required"),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Clawback reason must be at least 3 characters")
+    .max(500, "Clawback reason must be at most 500 characters"),
+});

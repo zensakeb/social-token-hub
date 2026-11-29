@@ -68,6 +68,7 @@ model User {
   passwordHash    String
   role            UserRole            @default(USER)
   availableTokens Int                 @default(0)
+  isSuspended     Boolean             @default(false)
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   consents        ConsentRecord[]
@@ -111,15 +112,17 @@ model Campaign {
 }
 
 model TaskClaim {
-  id           String          @id @default(uuid())
-  campaignId   String
-  workerId     String
-  socialHandle String
-  proofUrl     String
-  status       TaskClaimStatus @default(APPROVED)
-  createdAt    DateTime        @default(now())
-  campaign     Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  worker       User            @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  id             String          @id @default(uuid())
+  campaignId     String
+  workerId       String
+  socialHandle   String
+  proofUrl       String
+  status         TaskClaimStatus @default(APPROVED)
+  clawbackReason String?
+  clawedBackAt   DateTime?
+  createdAt      DateTime        @default(now())
+  campaign       Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  worker         User            @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
   @@unique([campaignId, workerId])
   @@index([workerId, createdAt])

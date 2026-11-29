@@ -15,6 +15,12 @@ export async function GET() {
         { status: 401 }
       );
     }
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "Account is suspended" },
+        { status: 403 }
+      );
+    }
 
     const env = getEnv();
     const deposits = await prisma.depositRequest.findMany({
@@ -47,6 +53,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 }
+      );
+    }
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "Account is suspended" },
+        { status: 403 }
       );
     }
 

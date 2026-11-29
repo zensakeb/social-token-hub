@@ -8,19 +8,31 @@ import {
   signSessionToken,
 } from "@/lib/auth";
 import { executeLedgerEntry } from "@/lib/ledger";
+import {
+  checkRateLimit,
+  extractClientIp,
+  rateLimitExceededResponse,
+} from "@/lib/rate-limit";
 import { registerSchema } from "@/lib/validation";
 
-function extractClientIp(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get("x-real-ip")?.trim() || "127.0.0.1";
-}
+const REGISTER_LIMIT = 5;
+const REGISTER_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
+    const ipAddress = extractClientIp(request);
+    const rateLimit = checkRateLimit({
+      key: `register:ip:${ipAddress}`,
+      limit: REGISTER_LIMIT,
+      windowMs: REGISTER_WINDOW_MS,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitExceededResponse(
+        rateLimit.retryAfterSeconds,
+        "registration"
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = registerSchema.safeParse(body);
 
@@ -48,7 +60,6 @@ export async function POST(request: NextRequest) {
 
     const env = getEnv();
     const passwordHash = await hashPassword(password);
-    const ipAddress = extractClientIp(request);
     const userAgent = request.headers.get("user-agent") ?? undefined;
 
     const result = await prisma.$transaction(

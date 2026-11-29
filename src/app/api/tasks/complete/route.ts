@@ -3,7 +3,14 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { executeLedgerEntry } from "@/lib/ledger";
+import {
+  checkRateLimit,
+  rateLimitExceededResponse,
+} from "@/lib/rate-limit";
 import { completeTaskSchema } from "@/lib/validation";
+
+const TASK_COMPLETE_LIMIT = 20;
+const TASK_COMPLETE_WINDOW_MS = 10 * 60 * 1000;
 
 class TaskClaimRuleError extends Error {
   readonly statusCode: number;
@@ -22,6 +29,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 }
+      );
+    }
+
+    const rateLimit = checkRateLimit({
+      key: `tasks_complete:user:${session.userId}`,
+      limit: TASK_COMPLETE_LIMIT,
+      windowMs: TASK_COMPLETE_WINDOW_MS,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitExceededResponse(
+        rateLimit.retryAfterSeconds,
+        "task submissions"
       );
     }
 
@@ -44,6 +63,20 @@ export async function POST(request: NextRequest) {
 
     const result = await prisma.$transaction(
       async (tx) => {
+        const worker = await tx.user.findUnique({
+          where: { id: session.userId },
+          select: { isSuspended: true },
+        });
+        if (!worker) {
+          throw new TaskClaimRuleError("Account not found", 401);
+        }
+        if (worker.isSuspended) {
+          throw new TaskClaimRuleError(
+            "Account is suspended and cannot submit task claims",
+            403
+          );
+        }
+
         const lockedCampaigns = await tx.$queryRaw<
           Array<{
             id: string;

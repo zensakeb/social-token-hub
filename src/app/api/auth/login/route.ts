@@ -5,10 +5,28 @@ import {
   signSessionToken,
   verifyPassword,
 } from "@/lib/auth";
+import {
+  checkRateLimit,
+  extractClientIp,
+  rateLimitExceededResponse,
+} from "@/lib/rate-limit";
 import { loginSchema } from "@/lib/validation";
+
+const LOGIN_LIMIT = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
+    const ipAddress = extractClientIp(request);
+    const rateLimit = checkRateLimit({
+      key: `login:ip:${ipAddress}`,
+      limit: LOGIN_LIMIT,
+      windowMs: LOGIN_WINDOW_MS,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitExceededResponse(rateLimit.retryAfterSeconds, "login");
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = loginSchema.safeParse(body);
 
@@ -35,6 +53,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "Account is suspended due to policy or clawback review" },
+        { status: 403 }
+      );
+    }
+
     const token = await signSessionToken({
       userId: user.id,
       role: user.role,
@@ -48,6 +73,7 @@ export async function POST(request: NextRequest) {
           phone: user.phone,
           role: user.role,
           availableTokens: user.availableTokens,
+          isSuspended: user.isSuspended,
           createdAt: user.createdAt,
         },
       },
