@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+type AdminTab = "deposits" | "withdrawals" | "claims";
+
 interface AdminDepositItem {
   id: string;
   userId: string;
@@ -52,6 +54,7 @@ interface AdminDashboardProps {
 }
 
 export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>("deposits");
   const [deposits, setDeposits] = useState<AdminDepositItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawalItem[]>([]);
   const [claims, setClaims] = useState<AdminClaimItem[]>([]);
@@ -234,346 +237,425 @@ export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
   const approvedClaims = claims.filter((c) => c.status === "APPROVED");
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div>
-            <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/30">
-              Admin Operations
-            </span>
-            <h1 className="mt-1 text-lg font-semibold text-white">
-              Settlement &amp; Fee Ledger ({adminPhone})
-            </h1>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-xs font-bold text-white shadow-xs">
+              ST
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold text-slate-900">
+                  Admin Operations
+                </h1>
+                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-600/20">
+                  Admin
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">{adminPhone}</p>
+            </div>
           </div>
+
           <Link
             href="/"
-            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
           >
             Back to Hub
           </Link>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
         {banner && (
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-sm ${
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xs ${
               banner.type === "success"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
             }`}
           >
-            {banner.text}
+            <span>{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-xs font-semibold opacity-70 hover:opacity-100"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs text-slate-400">Total Platform Fee Revenue</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-300">
-              {platformFeeTotalTokens.toLocaleString()} tokens
+        {/* Top KPI Summary Strip */}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+              Platform Fee Revenue
+            </p>
+            <p className="mt-2 text-3xl font-bold tracking-tight text-emerald-600">
+              {platformFeeTotalTokens.toLocaleString()}{" "}
+              <span className="text-sm font-semibold text-slate-500">
+                tokens
+              </span>
             </p>
             <p className="mt-1 text-xs text-slate-500">
               Admin wallet: {adminAvailableTokens.toLocaleString()} tokens
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs text-slate-400">Pending bKash Deposits</p>
-            <p className="mt-1 text-2xl font-bold text-amber-300">
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+              Pending Deposits
+            </p>
+            <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
               {pendingDeposits.length}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Total logged: {deposits.length}
+              Total deposit requests: {deposits.length}
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs text-slate-400">Pending bKash Withdrawals</p>
-            <p className="mt-1 text-2xl font-bold text-pink-300">
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+              Pending Withdrawals
+            </p>
+            <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
               {pendingWithdrawals.length}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Total logged: {withdrawals.length}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs text-slate-400">Auditable Task Claims</p>
-            <p className="mt-1 text-2xl font-bold text-sky-300">
-              {approvedClaims.length}
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Total claims: {claims.length}
+              Total withdrawal requests: {withdrawals.length}
             </p>
           </div>
         </div>
 
-        {/* Deposit Requests */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <h2 className="text-base font-semibold text-white">
-            Buyer bKash Deposit Requests
-          </h2>
-          {loading ? (
-            <p className="mt-4 text-sm text-slate-400">Loading deposits...</p>
-          ) : deposits.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-400">
-              No deposit requests yet.
-            </p>
-          ) : (
-            <div className="mt-4 space-y-3">
-              {deposits.map((d) => (
-                <div
-                  key={d.id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-semibold text-white">
-                        TrxID: {d.bkashTrxId}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          d.status === "PENDING"
-                            ? "bg-amber-500/15 text-amber-300"
-                            : d.status === "APPROVED"
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-rose-500/15 text-rose-300"
-                        }`}
-                      >
-                        {d.status}
-                      </span>
-                    </div>
-                    <p className="text-slate-300">
-                      Buyer: {d.userPhone} · Sender bKash: {d.senderBkash}
-                    </p>
-                    <p className="text-emerald-300">
-                      {d.bdtAmount} BDT → {d.tokensRequested.toLocaleString()}{" "}
-                      tokens
-                    </p>
-                    {d.adminNote && (
-                      <p className="text-slate-500">Note: {d.adminNote}</p>
-                    )}
-                  </div>
+        {/* Segmented Admin Queue Tabs */}
+        <div className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-white p-1.5 shadow-xs sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab("deposits")}
+            className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+              activeTab === "deposits"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            Pending Deposits ({pendingDeposits.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("withdrawals")}
+            className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+              activeTab === "withdrawals"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            Pending Withdrawals ({pendingWithdrawals.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("claims")}
+            className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+              activeTab === "claims"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            Task Claims &amp; Clawbacks ({approvedClaims.length})
+          </button>
+        </div>
 
-                  {d.status === "PENDING" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="Optional note"
-                        value={noteInputs[d.id] ?? ""}
-                        onChange={(e) =>
-                          setNoteInputs((prev) => ({
-                            ...prev,
-                            [d.id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === d.id}
-                        onClick={() => handleDepositAction(d.id, "APPROVE")}
-                        className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === d.id}
-                        onClick={() => handleDepositAction(d.id, "REJECT")}
-                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+        {/* Queue Panel */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+          {loading ? (
+            <div className="space-y-3">
+              <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
             </div>
-          )}
-        </section>
+          ) : activeTab === "deposits" ? (
+            <div>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900">
+                  Buyer bKash Deposit Queue
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Showing {deposits.length} recent records
+                </span>
+              </div>
 
-        {/* Withdrawal Requests */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <h2 className="text-base font-semibold text-white">
-            Worker bKash Withdrawal Requests
-          </h2>
-          {loading ? (
-            <p className="mt-4 text-sm text-slate-400">
-              Loading withdrawals...
-            </p>
-          ) : withdrawals.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-400">
-              No withdrawal requests yet.
-            </p>
-          ) : (
-            <div className="mt-4 space-y-3">
-              {withdrawals.map((w) => (
-                <div
-                  key={w.id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">
-                        Payout to {w.bkashPhone}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          w.status === "PENDING"
-                            ? "bg-amber-500/15 text-amber-300"
-                            : w.status === "COMPLETED"
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-rose-500/15 text-rose-300"
-                        }`}
-                      >
-                        {w.status}
-                      </span>
-                    </div>
-                    <p className="text-slate-300">
-                      User: {w.userPhone} · {w.tokensAmount.toLocaleString()}{" "}
-                      tokens → {w.bdtAmount} BDT
-                    </p>
-                    {w.bkashTrxId && (
-                      <p className="font-mono text-emerald-300">
-                        Paid TrxID: {w.bkashTrxId}
-                      </p>
-                    )}
-                  </div>
+              {deposits.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                  No deposit requests submitted yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {deposits.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-slate-900">
+                            {d.bkashTrxId}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              d.status === "PENDING"
+                                ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                : d.status === "APPROVED"
+                                  ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                  : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                            }`}
+                          >
+                            {d.status}
+                          </span>
+                        </div>
+                        <p className="text-slate-600">
+                          Buyer: <span className="font-medium text-slate-900">{d.userPhone}</span> · Sender:{" "}
+                          <span className="font-mono text-slate-800">{d.senderBkash}</span>
+                        </p>
+                        <p className="font-semibold text-emerald-700">
+                          {d.bdtAmount} BDT → {d.tokensRequested.toLocaleString()} tokens
+                        </p>
+                        {d.adminNote && (
+                          <p className="text-slate-500">Note: {d.adminNote}</p>
+                        )}
+                      </div>
 
-                  {w.status === "PENDING" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="bKash TrxID (6-20 chars)"
-                        value={trxInputs[w.id] ?? ""}
-                        onChange={(e) =>
-                          setTrxInputs((prev) => ({
-                            ...prev,
-                            [w.id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === w.id}
-                        onClick={() =>
-                          handleWithdrawalAction(w.id, "MARK_PAID")
-                        }
-                        className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                      >
-                        Mark Paid
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === w.id}
-                        onClick={() => handleWithdrawalAction(w.id, "REJECT")}
-                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
-                      >
-                        Reject &amp; Refund
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Task Claims & Fraud Clawback */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <h2 className="text-base font-semibold text-white">
-            Task Claims &amp; Fraud Clawback
-          </h2>
-          {loading ? (
-            <p className="mt-4 text-sm text-slate-400">
-              Loading task claims...
-            </p>
-          ) : claims.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-400">
-              No task claims submitted yet.
-            </p>
-          ) : (
-            <div className="mt-4 space-y-3">
-              {claims.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs lg:flex-row lg:items-center lg:justify-between"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-indigo-500/20 px-2 py-0.5 font-semibold text-indigo-300">
-                        {c.campaignActionType}
-                      </span>
-                      <span className="font-semibold text-white">
-                        {c.socialHandle}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          c.status === "APPROVED"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-rose-500/15 text-rose-300"
-                        }`}
-                      >
-                        {c.status}
-                      </span>
-                      {c.workerSuspended && (
-                        <span className="rounded-full bg-rose-600/25 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
-                          Worker Suspended
-                        </span>
+                      {d.status === "PENDING" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Optional note"
+                            value={noteInputs[d.id] ?? ""}
+                            onChange={(e) =>
+                              setNoteInputs((prev) => ({
+                                ...prev,
+                                [d.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === d.id}
+                            onClick={() => handleDepositAction(d.id, "APPROVE")}
+                            className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {busyId === d.id ? "Saving..." : "Approve"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === d.id}
+                            onClick={() => handleDepositAction(d.id, "REJECT")}
+                            className="rounded-lg border border-rose-200 bg-white px-3.5 py-2 font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       )}
                     </div>
-                    <p className="text-slate-300">
-                      Worker: {c.workerPhone} (bal:{" "}
-                      {c.workerAvailableTokens.toLocaleString()} tokens) ·
-                      Reward: {c.rewardTokens} tokens
-                    </p>
-                    <p className="truncate text-slate-400">
-                      Proof:{" "}
-                      <a
-                        href={c.proofUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sky-300 hover:underline"
-                      >
-                        {c.proofUrl}
-                      </a>
-                    </p>
-                    {c.clawbackReason && (
-                      <p className="text-rose-300/90">
-                        Clawback Reason: {c.clawbackReason}
-                      </p>
-                    )}
-                  </div>
-
-                  {c.status === "APPROVED" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="Clawback reason"
-                        value={clawbackReasons[c.id] ?? ""}
-                        onChange={(e) =>
-                          setClawbackReasons((prev) => ({
-                            ...prev,
-                            [c.id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-rose-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === c.id}
-                        onClick={() => handleClawback(c.id)}
-                        className="rounded-lg border border-rose-500/50 bg-rose-600 px-3 py-1.5 font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-                      >
-                        {busyId === c.id
-                          ? "Processing..."
-                          : "Clawback & Suspend"}
-                      </button>
-                    </div>
-                  )}
+                  ))}
                 </div>
-              ))}
+              )}
+            </div>
+          ) : activeTab === "withdrawals" ? (
+            <div>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900">
+                  Worker bKash Withdrawal Queue
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Showing {withdrawals.length} recent records
+                </span>
+              </div>
+
+              {withdrawals.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                  No withdrawal requests submitted yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {withdrawals.map((w) => (
+                    <div
+                      key={w.id}
+                      className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-slate-900">
+                            {w.bkashPhone}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              w.status === "PENDING"
+                                ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                : w.status === "COMPLETED"
+                                  ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                  : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                            }`}
+                          >
+                            {w.status === "COMPLETED" ? "PAID" : w.status}
+                          </span>
+                        </div>
+                        <p className="text-slate-600">
+                          User: <span className="font-medium text-slate-900">{w.userPhone}</span> ·{" "}
+                          {w.tokensAmount.toLocaleString()} tokens →{" "}
+                          <span className="font-semibold text-slate-900">
+                            {w.bdtAmount} BDT
+                          </span>
+                        </p>
+                        {w.bkashTrxId && (
+                          <p className="font-mono text-emerald-700">
+                            Paid TrxID: {w.bkashTrxId}
+                          </p>
+                        )}
+                      </div>
+
+                      {w.status === "PENDING" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="bKash TrxID (6-20 chars)"
+                            value={trxInputs[w.id] ?? ""}
+                            onChange={(e) =>
+                              setTrxInputs((prev) => ({
+                                ...prev,
+                                [w.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === w.id}
+                            onClick={() =>
+                              handleWithdrawalAction(w.id, "MARK_PAID")
+                            }
+                            className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {busyId === w.id ? "Saving..." : "Mark Paid"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === w.id}
+                            onClick={() =>
+                              handleWithdrawalAction(w.id, "REJECT")
+                            }
+                            className="rounded-lg border border-rose-200 bg-white px-3.5 py-2 font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Reject &amp; Refund
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900">
+                  Task Claims &amp; Fraud Clawback
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Showing {claims.length} recent claims
+                </span>
+              </div>
+
+              {claims.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                  No task claims submitted yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {claims.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs lg:flex-row lg:items-center lg:justify-between"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
+                            {c.campaignActionType}
+                          </span>
+                          <span className="text-sm font-bold text-slate-900">
+                            {c.socialHandle}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              c.status === "APPROVED"
+                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                            }`}
+                          >
+                            {c.status}
+                          </span>
+                          {c.workerSuspended && (
+                            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                              Worker Suspended
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-600">
+                          Worker: <span className="font-medium text-slate-900">{c.workerPhone}</span> (balance:{" "}
+                          {c.workerAvailableTokens.toLocaleString()} tokens) · Reward:{" "}
+                          <span className="font-semibold text-emerald-700">
+                            {c.rewardTokens} tokens
+                          </span>
+                        </p>
+                        <p className="truncate text-slate-500">
+                          Proof:{" "}
+                          <a
+                            href={c.proofUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-indigo-600 hover:underline"
+                          >
+                            {c.proofUrl}
+                          </a>
+                        </p>
+                        {c.clawbackReason && (
+                          <p className="text-rose-700">
+                            Clawback Reason: {c.clawbackReason}
+                          </p>
+                        )}
+                      </div>
+
+                      {c.status === "APPROVED" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Clawback reason"
+                            value={clawbackReasons[c.id] ?? ""}
+                            onChange={(e) =>
+                              setClawbackReasons((prev) => ({
+                                ...prev,
+                                [c.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === c.id}
+                            onClick={() => handleClawback(c.id)}
+                            className="rounded-lg bg-rose-600 px-3.5 py-2 font-semibold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50"
+                          >
+                            {busyId === c.id
+                              ? "Processing..."
+                              : "Clawback & Suspend"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </section>

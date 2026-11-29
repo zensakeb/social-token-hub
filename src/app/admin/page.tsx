@@ -16,8 +16,16 @@ export default function AdminPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-950 p-8 text-sm text-slate-400">
-          Verifying admin access...
+        <div className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-6xl space-y-6">
+            <div className="h-16 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="h-28 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+              <div className="h-28 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+              <div className="h-28 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+            </div>
+            <div className="h-72 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+          </div>
         </div>
       }
     >

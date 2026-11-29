@@ -7,6 +7,8 @@ import type { RiskDisclosureDocument } from "@/lib/compliance/risk-disclosure";
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT";
 type OtpPurpose = "REGISTER" | "DEPOSIT" | "WITHDRAWAL";
+type WorkspaceTab = "earn" | "promote" | "wallet";
+type HistoryTab = "deposits" | "withdrawals";
 
 interface UserInfo {
   id: string;
@@ -70,14 +72,23 @@ interface HubDashboardProps {
 }
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  google_oauth_failed: "Google sign-in was cancelled or failed. Please try again.",
+  google_oauth_failed:
+    "Google sign-in was cancelled or failed. Please try again.",
   invalid_oauth_state: "Invalid OAuth state. Please start Google sign-in again.",
   token_exchange_failed: "Could not complete Google token exchange.",
   missing_access_token: "Google did not return an access token.",
   userinfo_failed: "Could not retrieve your Google profile.",
   email_not_verified: "Your Google account email must be verified to register.",
-  account_suspended: "Your account is suspended due to policy or clawback review.",
-  google_callback_error: "An unexpected error occurred during Google sign-in.",
+  account_suspended:
+    "Your account is suspended due to policy or clawback review.",
+  google_callback_error:
+    "An unexpected error occurred during Google sign-in.",
+};
+
+const ACTION_BADGE_STYLES: Record<ActionType, string> = {
+  FOLLOW: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+  LIKE: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  COMMENT: "bg-amber-50 text-amber-700 ring-amber-600/20",
 };
 
 export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
@@ -97,6 +108,12 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  // Navigation & UI state
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("earn");
+  const [historyTab, setHistoryTab] = useState<HistoryTab>("deposits");
+  const [openClaimId, setOpenClaimId] = useState<string | null>(null);
+  const [copiedMerchant, setCopiedMerchant] = useState(false);
 
   // Mandatory Risk Disclosure Gate state
   const [acknowledgePlatformRisk, setAcknowledgePlatformRisk] = useState(false);
@@ -275,12 +292,29 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const perTaskFee = Math.ceil((safeReward * config.platformFeePercent) / 100);
   const estimatedFee = perTaskFee * safeTasks;
   const estimatedLock = basePool + estimatedFee;
+  const remainingAfterLock = (user?.availableTokens ?? 0) - estimatedLock;
+  const availableBdt = (
+    (user?.availableTokens ?? 0) * config.tokenToBdtRate
+  ).toFixed(2);
   const estimatedBdt = (
     Math.max(0, withdrawTokens) * config.tokenToBdtRate
   ).toFixed(2);
   const estimatedDepositTokens = Math.round(
     Math.max(0, depositBdt) / config.tokenToBdtRate
   );
+
+  async function handleCopyMerchant() {
+    try {
+      await navigator.clipboard.writeText(config.bkashMerchantNumber);
+      setCopiedMerchant(true);
+      setTimeout(() => setCopiedMerchant(false), 2000);
+    } catch {
+      setBanner({
+        type: "error",
+        text: "Clipboard access denied. Copy the number manually.",
+      });
+    }
+  }
 
   async function handleAcceptTerms(e: FormEvent) {
     e.preventDefault();
@@ -326,6 +360,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       setUser(null);
       setDeposits([]);
       setWithdrawals([]);
+      setOpenClaimId(null);
       setBanner({ type: "success", text: "Signed out." });
       await loadData();
     } finally {
@@ -411,6 +446,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         text: `Campaign created (${data.campaign.actionType}). Locked ${data.campaign.lockedTokens} tokens.`,
       });
       await loadData();
+      setActiveTab("earn");
     } finally {
       setSubmitting(null);
     }
@@ -442,6 +478,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       }
       setDepositTrxId("");
       setDepositOtpCode("");
+      setHistoryTab("deposits");
       setBanner({
         type: "success",
         text: `Deposit request submitted (TrxID ${data.deposit.bkashTrxId}) for ${data.deposit.tokensRequested} tokens.`,
@@ -479,6 +516,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         return;
       }
       setWithdrawOtpCode("");
+      setHistoryTab("withdrawals");
       setBanner({
         type: "success",
         text: `bKash withdrawal queued (${data.withdrawal.bdtAmount} BDT to ${data.withdrawal.bkashPhone}).`,
@@ -521,6 +559,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         delete copy[campaignId];
         return copy;
       });
+      setOpenClaimId(null);
       setBanner({
         type: "success",
         text: `Task verified! New balance: ${data.availableTokens.toLocaleString()} tokens.`,
@@ -532,98 +571,166 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   }
 
   const isActivated = Boolean(user?.hasAcceptedLatestTerms);
+  const activeTaskCount = campaigns.filter(
+    (c) => c.status === "ACTIVE" && c.completedTasks < c.totalTasks
+  ).length;
+  const userInitial = (user?.name || user?.email || "U")
+    .slice(0, 1)
+    .toUpperCase();
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Navigation Header */}
+      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/20 text-sm font-bold text-emerald-300 ring-1 ring-emerald-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-xs font-bold text-white shadow-xs">
               ST
             </div>
             <div>
-              <h1 className="text-base font-semibold text-white">
+              <span className="block text-sm font-bold tracking-tight text-slate-900">
                 Social Token Hub
-              </h1>
-              <p className="text-xs text-slate-400">
-                Google OAuth · Gmail OTP · bKash Settlement
-              </p>
+              </span>
+              <span className="hidden text-[11px] text-slate-500 sm:block">
+                Creator Engagement &amp; bKash Settlement
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Link
               href="/terms"
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
             >
-              Terms &amp; Risk ({riskDisclosure.version})
+              Terms ({riskDisclosure.version})
             </Link>
 
             {user?.role === "ADMIN" && (
               <Link
                 href="/admin"
-                className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
               >
                 Admin Panel
               </Link>
             )}
 
             {user ? (
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs">
-                  <span className="text-slate-300">{user.email}</span>
-                  <span className="mx-2 text-slate-600">|</span>
-                  <span className="font-semibold text-emerald-300">
-                    {user.availableTokens.toLocaleString()} tokens
+              <>
+                <div className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-slate-50 py-1 pl-1.5 pr-3 text-xs">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
+                    {userInitial}
                   </span>
+                  <span className="hidden max-w-[160px] truncate font-medium text-slate-700 sm:inline">
+                    {user.email}
+                  </span>
+                  {user.isSuspended && (
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                      Suspended
+                    </span>
+                  )}
                 </div>
+
+                <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+                  {user.availableTokens.toLocaleString()} tokens
+                  <span className="mx-1.5 text-emerald-300">·</span>
+                  <span>৳{availableBdt}</span>
+                </div>
+
                 <button
                   type="button"
                   onClick={handleLogout}
                   disabled={submitting === "logout"}
-                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
                 >
-                  Logout
+                  Sign Out
                 </button>
-              </div>
+              </>
             ) : (
-              <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-400">
-                {loading ? "Checking session..." : "Not signed in"}
-              </span>
+              !loading && (
+                <a
+                  href="/api/auth/google"
+                  className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                >
+                  Sign In
+                </a>
+              )
             )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
         {banner && (
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-sm ${
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xs ${
               banner.type === "success"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
             }`}
           >
-            {banner.text}
+            <span>{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-xs font-semibold opacity-70 hover:opacity-100"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Unauthenticated: Prominent Continue with Google CTA */}
+        {/* Loading Skeleton */}
+        {loading && (
+          <div className="space-y-6">
+            <div className="h-12 w-full max-w-md animate-pulse rounded-xl bg-slate-200/70" />
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <div className="h-52 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+              <div className="h-52 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+            </div>
+          </div>
+        )}
+
+        {/* Unauthenticated Landing Hero Card */}
         {!user && !loading && (
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
-            <h2 className="text-xl font-bold text-white">
-              Sign in or Register with Google
-            </h2>
-            <p className="mx-auto mt-2 max-w-xl text-sm text-slate-400">
-              Accounts are verified strictly via Google OAuth. Your Gmail
-              address also secures bKash token deposits and withdrawals with
-              one-time OTP verification.
+          <section className="mx-auto mt-6 max-w-xl rounded-2xl border border-slate-200/80 bg-white p-6 text-center shadow-xs sm:mt-16 sm:p-10">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+              Verified Creator Marketplace
+            </span>
+            <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Earn Tokens for Social Engagement. Settle via bKash.
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">
+              Launch verified follow, like, and comment campaigns or complete
+              tasks for instant token rewards secured by Gmail OTP and an
+              immutable ledger.
             </p>
-            <div className="mt-6 flex flex-col items-center justify-center gap-3">
+
+            <div className="mt-6 grid grid-cols-1 gap-2.5 text-left sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs">
+                <span className="font-bold text-indigo-600">1.</span>{" "}
+                <span className="font-semibold text-slate-800">
+                  Sign in with Google
+                </span>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs">
+                <span className="font-bold text-emerald-600">2.</span>{" "}
+                <span className="font-semibold text-slate-800">
+                  Complete or Post Tasks
+                </span>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs">
+                <span className="font-bold text-pink-600">3.</span>{" "}
+                <span className="font-semibold text-slate-800">
+                  Instant bKash Settlement
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-8 flex flex-col items-center gap-3">
               <a
                 href="/api/auth/google"
-                className="inline-flex items-center gap-3 rounded-xl bg-white px-6 py-3 text-sm font-semibold text-slate-950 shadow-lg transition hover:bg-slate-100"
+                className="inline-flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-6 py-3.5 text-sm font-semibold text-slate-900 shadow-xs transition hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 sm:w-auto"
               >
                 <svg
                   className="h-5 w-5"
@@ -650,10 +757,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                 Continue with Google
               </a>
               <p className="text-xs text-slate-500">
-                By continuing, you will review and accept{" "}
+                Requires accepting{" "}
                 <Link
                   href="/terms"
-                  className="text-emerald-400 underline hover:text-emerald-300"
+                  className="font-medium text-indigo-600 underline hover:text-indigo-500"
                 >
                   Terms &amp; Risk Disclosure ({riskDisclosure.version})
                 </Link>
@@ -663,40 +770,48 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </section>
         )}
 
-        {/* Mandatory Risk Disclosure Gate for signed-in users who haven't accepted terms */}
-        {user && !user.hasAcceptedLatestTerms && (
-          <section className="rounded-2xl border border-amber-500/40 bg-slate-900/90 p-6 sm:p-8">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        {/* Mandatory Risk Consent Gate */}
+        {user && !loading && !user.hasAcceptedLatestTerms && (
+          <section className="mx-auto max-w-2xl rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-5">
               <div>
-                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300">
-                  Mandatory Risk Disclosure Gate · {riskDisclosure.version}
+                <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
+                  Account Activation · {riskDisclosure.version}
                 </span>
-                <h2 className="mt-2 text-lg font-bold text-white">
-                  Activate Your Account ({user.email})
+                <h2 className="mt-3 text-xl font-bold text-slate-900">
+                  Review Risk Disclosure &amp; Verify Gmail
                 </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Signed in as{" "}
+                  <span className="font-semibold text-slate-900">
+                    {user.email}
+                  </span>
+                </p>
               </div>
               <Link
                 href="/terms"
-                className="text-xs font-medium text-emerald-400 underline hover:text-emerald-300"
+                className="text-xs font-semibold text-indigo-600 underline hover:text-indigo-500"
               >
-                Read Full Terms &amp; Risk Disclosure
+                Full Terms
               </Link>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
               {riskDisclosure.sections.map((section) => (
                 <div
                   key={section.id}
-                  className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
+                  className="rounded-xl border border-slate-200/80 bg-slate-50 p-4 text-xs"
                 >
-                  <p className="font-semibold text-white">{section.title}</p>
-                  <p className="mt-1 text-slate-400">{section.summary}</p>
+                  <p className="font-bold text-slate-900">{section.title}</p>
+                  <p className="mt-1 leading-relaxed text-slate-600">
+                    {section.summary}
+                  </p>
                 </div>
               ))}
             </div>
 
-            <form onSubmit={handleAcceptTerms} className="mt-6 space-y-4">
-              <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-slate-200">
+            <form onSubmit={handleAcceptTerms} className="mt-6 space-y-5">
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-slate-700">
                 <label className="flex cursor-pointer items-start gap-2.5">
                   <input
                     type="checkbox"
@@ -705,7 +820,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                     onChange={(e) =>
                       setAcknowledgePlatformRisk(e.target.checked)
                     }
-                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 accent-emerald-500"
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
                   />
                   <span>{riskDisclosure.checkboxes.acknowledgeRiskLabel}</span>
                 </label>
@@ -716,15 +831,15 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                     required
                     checked={acknowledgeTokenRules}
                     onChange={(e) => setAcknowledgeTokenRules(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 accent-emerald-500"
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
                   />
                   <span>{riskDisclosure.checkboxes.acceptTermsLabel}</span>
                 </label>
               </div>
 
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="block text-xs font-medium text-slate-300">
+                  <label className="text-xs font-semibold text-slate-700">
                     Gmail 6-Digit Activation OTP
                   </label>
                   <button
@@ -733,7 +848,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       registerOtpCooldown > 0 || submitting === "otp:REGISTER"
                     }
                     onClick={() => handleSendOtp("REGISTER")}
-                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {submitting === "otp:REGISTER"
                       ? "Sending..."
@@ -749,17 +864,17 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                   minLength={6}
                   maxLength={6}
                   pattern="\d{6}"
-                  placeholder="Enter 6-digit OTP from Gmail"
+                  placeholder="Enter 6-digit OTP"
                   value={registerOtpCode}
                   onChange={(e) => setRegisterOtpCode(e.target.value)}
-                  className="mt-2.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 font-mono text-sm tracking-widest text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting === "accept-terms"}
-                className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50"
               >
                 {submitting === "accept-terms"
                   ? "Verifying OTP & Activating..."
@@ -769,667 +884,863 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </section>
         )}
 
-        {/* Activated User Workspace */}
-        {(!user || isActivated) && (
-          <>
-            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-              {/* Column 1: Account Wallet or Quick Google Login */}
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                {user ? (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-                        Account Wallet
-                      </h2>
-                      <div className="flex items-center gap-2">
-                        {user.isSuspended && (
-                          <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300">
-                            Suspended
-                          </span>
-                        )}
-                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-                          {user.role}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-                      <p className="text-xs text-slate-400">
-                        Available Balance
-                      </p>
-                      <p className="mt-1 text-3xl font-bold text-white">
-                        {user.availableTokens.toLocaleString()}{" "}
-                        <span className="text-sm font-normal text-emerald-400">
-                          tokens
-                        </span>
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        Est. payout value:{" "}
-                        {(
-                          user.availableTokens * config.tokenToBdtRate
-                        ).toFixed(2)}{" "}
-                        BDT (1 token = {config.tokenToBdtRate} BDT)
-                      </p>
-                    </div>
-
-                    <div className="space-y-1 text-xs text-slate-400">
-                      <p className="truncate">
-                        Gmail:{" "}
-                        <span className="text-slate-200">{user.email}</span>
-                      </p>
-                      {user.name && (
-                        <p className="truncate">
-                          Name:{" "}
-                          <span className="text-slate-200">{user.name}</span>
-                        </p>
-                      )}
-                      <p>
-                        Platform Fee:{" "}
-                        <span className="text-slate-200">
-                          {config.platformFeePercent}%
-                        </span>
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <h2 className="text-base font-semibold text-white">
-                      Google Account Required
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Sign in with Google to unlock campaign creation, task
-                      rewards, bKash deposits, and Gmail-OTP protected
-                      withdrawals.
-                    </p>
-                    <a
-                      href="/api/auth/google"
-                      className="block w-full rounded-lg bg-white py-2.5 text-center text-sm font-semibold text-slate-950 transition hover:bg-slate-100"
-                    >
-                      Continue with Google
-                    </a>
-                  </div>
-                )}
-              </section>
-
-              {/* Column 2: Create Campaign */}
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">
-                    Create Campaign
-                  </h2>
-                  <span className="text-xs text-slate-400">
-                    Fee: {config.platformFeePercent}%
-                  </span>
-                </div>
-
-                <form onSubmit={handleCreateCampaign} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      Action Type
-                    </label>
-                    <select
-                      value={actionType}
-                      onChange={(e) =>
-                        setActionType(e.target.value as ActionType)
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                    >
-                      <option value="FOLLOW">FOLLOW</option>
-                      <option value="LIKE">LIKE</option>
-                      <option value="COMMENT">COMMENT</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      Target Social URL
-                    </label>
-                    <input
-                      type="url"
-                      required
-                      placeholder="https://example.com/profile"
-                      value={targetUrl}
-                      onChange={(e) => setTargetUrl(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300">
-                        Reward / Task
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100000}
-                        required
-                        value={rewardTokens}
-                        onChange={(e) =>
-                          setRewardTokens(Number(e.target.value))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300">
-                        Total Tasks
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100000}
-                        required
-                        value={totalTasks}
-                        onChange={(e) => setTotalTasks(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300 space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Reward Pool:</span>
-                      <span>{basePool.toLocaleString()} tokens</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">
-                        Platform Fee ({perTaskFee}/task):
-                      </span>
-                      <span>{estimatedFee.toLocaleString()} tokens</span>
-                    </div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1 font-semibold text-white">
-                      <span>Total Locked Upfront:</span>
-                      <span className="text-emerald-300">
-                        {estimatedLock.toLocaleString()} tokens
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={!isActivated || submitting === "campaign"}
-                    className="w-full rounded-lg bg-indigo-500 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {!user
-                      ? "Sign in to Launch Campaign"
-                      : submitting === "campaign"
-                        ? "Locking Tokens..."
-                        : "Lock Tokens & Launch"}
-                  </button>
-                </form>
-              </section>
-
-              {/* Column 3: Buy Tokens via bKash (Deposit) with Gmail OTP */}
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">
-                    Buy Tokens via bKash
-                  </h2>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-                    OTP Protected
-                  </span>
-                </div>
-
-                <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-slate-300">
-                  <p className="text-slate-400">Send Money to bKash Number:</p>
-                  <p className="mt-0.5 font-mono text-sm font-bold text-emerald-300">
-                    {config.bkashMerchantNumber}
-                  </p>
-                </div>
-
-                <form onSubmit={handleCreateDeposit} className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      Sender bKash Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="01712345678"
-                      value={senderBkash}
-                      onChange={(e) => setSenderBkash(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      bKash TrxID
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      minLength={6}
-                      maxLength={20}
-                      placeholder="8N7A6B5C4D"
-                      value={depositTrxId}
-                      onChange={(e) => setDepositTrxId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm uppercase text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      Amount Sent (BDT)
-                    </label>
-                    <input
-                      type="number"
-                      min={50}
-                      max={50000}
-                      step={1}
-                      required
-                      value={depositBdt}
-                      onChange={(e) => setDepositBdt(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-medium text-slate-300">
-                        Gmail 6-Digit OTP
-                      </label>
-                      <button
-                        type="button"
-                        disabled={
-                          !isActivated ||
-                          depositOtpCooldown > 0 ||
-                          submitting === "otp:DEPOSIT"
-                        }
-                        onClick={() => handleSendOtp("DEPOSIT")}
-                        className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 disabled:cursor-not-allowed disabled:text-slate-500"
-                      >
-                        {submitting === "otp:DEPOSIT"
-                          ? "Sending..."
-                          : depositOtpCooldown > 0
-                            ? `Resend in ${depositOtpCooldown}s`
-                            : "Send OTP to Gmail"}
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      minLength={6}
-                      maxLength={6}
-                      pattern="\d{6}"
-                      placeholder="123456"
-                      value={depositOtpCode}
-                      onChange={(e) => setDepositOtpCode(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm tracking-widest text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
-                    <div className="flex justify-between font-semibold text-white">
-                      <span className="text-slate-400">Tokens Credited:</span>
-                      <span className="text-emerald-300">
-                        {estimatedDepositTokens.toLocaleString()} tokens
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={!isActivated || submitting === "deposit"}
-                    className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {!user
-                      ? "Sign in to Submit TrxID"
-                      : submitting === "deposit"
-                        ? "Verifying OTP & Submitting..."
-                        : "Submit bKash Deposit"}
-                  </button>
-                </form>
-              </section>
-
-              {/* Column 4: Withdraw to bKash with Gmail OTP */}
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">
-                    Withdraw to bKash
-                  </h2>
-                  <span className="rounded-full bg-pink-500/15 px-2.5 py-0.5 text-xs font-medium text-pink-300">
-                    Min {config.minWithdrawalTokens}
-                  </span>
-                </div>
-
-                <form onSubmit={handleCreateWithdrawal} className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      bKash Personal Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="01712345678"
-                      value={bkashPhone}
-                      onChange={(e) => setBkashPhone(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-pink-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300">
-                      Tokens to Withdraw
-                    </label>
-                    <input
-                      type="number"
-                      min={config.minWithdrawalTokens}
-                      max={1000000}
-                      step={1}
-                      required
-                      value={withdrawTokens}
-                      onChange={(e) =>
-                        setWithdrawTokens(Number(e.target.value))
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-pink-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-medium text-slate-300">
-                        Gmail 6-Digit OTP
-                      </label>
-                      <button
-                        type="button"
-                        disabled={
-                          !isActivated ||
-                          withdrawOtpCooldown > 0 ||
-                          submitting === "otp:WITHDRAWAL"
-                        }
-                        onClick={() => handleSendOtp("WITHDRAWAL")}
-                        className="text-xs font-semibold text-pink-400 hover:text-pink-300 disabled:cursor-not-allowed disabled:text-slate-500"
-                      >
-                        {submitting === "otp:WITHDRAWAL"
-                          ? "Sending..."
-                          : withdrawOtpCooldown > 0
-                            ? `Resend in ${withdrawOtpCooldown}s`
-                            : "Send OTP to Gmail"}
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      minLength={6}
-                      maxLength={6}
-                      pattern="\d{6}"
-                      placeholder="123456"
-                      value={withdrawOtpCode}
-                      onChange={(e) => setWithdrawOtpCode(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm tracking-widest text-white placeholder-slate-500 focus:border-pink-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300 space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Rate:</span>
-                      <span>1 token = {config.tokenToBdtRate} BDT</span>
-                    </div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1 font-semibold text-white">
-                      <span>Estimated bKash Payout:</span>
-                      <span className="text-pink-300">{estimatedBdt} BDT</span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={!isActivated || submitting === "withdrawal"}
-                    className="w-full rounded-lg bg-pink-600 py-2.5 text-sm font-semibold text-white transition hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {!user
-                      ? "Sign in to Request Payout"
-                      : submitting === "withdrawal"
-                        ? "Verifying OTP & Holding..."
-                        : "Request bKash Payout"}
-                  </button>
-                </form>
-              </section>
+        {/* Activated Workspace with Segmented Tab Bar */}
+        {user && !loading && isActivated && (
+          <div className="space-y-8">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div
+                role="tablist"
+                aria-label="Workspace sections"
+                className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-white p-1.5 shadow-xs sm:w-auto"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "earn"}
+                  onClick={() => setActiveTab("earn")}
+                  className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+                    activeTab === "earn"
+                      ? "bg-emerald-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  Earn Tokens · Active Tasks ({activeTaskCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "promote"}
+                  onClick={() => setActiveTab("promote")}
+                  className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+                    activeTab === "promote"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  Launch Campaign · Promote
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "wallet"}
+                  onClick={() => setActiveTab("wallet")}
+                  className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition sm:flex-none ${
+                    activeTab === "wallet"
+                      ? "bg-slate-900 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  Wallet &amp; bKash · Deposits &amp; Payouts
+                </button>
+              </div>
             </div>
 
-            {/* Bottom grid: Active Campaigns (with Complete & Earn) + User Deposits & Withdrawals */}
-            <div className="grid gap-6 lg:grid-cols-2">
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h2 className="text-base font-semibold text-white">
-                  Campaign Marketplace ({campaigns.length})
-                </h2>
+            {/* TAB 1: EARN TOKENS (ACTIVE TASKS) */}
+            {activeTab === "earn" && (
+              <section className="space-y-4">
                 {campaigns.length === 0 ? (
-                  <p className="mt-4 text-sm text-slate-400">
-                    No campaigns launched yet.
-                  </p>
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+                    <p className="text-sm font-medium text-slate-600">
+                      No campaigns available right now.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("promote")}
+                      className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                    >
+                      Launch the First Campaign
+                    </button>
+                  </div>
                 ) : (
-                  <div className="mt-4 space-y-4">
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                     {campaigns.map((c) => {
+                      const progressPct = Math.min(
+                        100,
+                        Math.round(
+                          (c.completedTasks / Math.max(1, c.totalTasks)) * 100
+                        )
+                      );
                       const canClaim =
-                        isActivated &&
-                        !user?.isSuspended &&
+                        !user.isSuspended &&
                         c.status === "ACTIVE" &&
                         c.completedTasks < c.totalTasks &&
                         !c.isOwner &&
                         !c.hasClaimed;
+                      const isDrawerOpen = openClaimId === c.id;
                       const claimValue = claimInputs[c.id] ?? {
                         socialHandle: "",
                         proofUrl: "",
                       };
 
                       return (
-                        <div
+                        <article
                           key={c.id}
-                          className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
+                          className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs transition hover:border-slate-300"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1">
+                          <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded bg-indigo-500/20 px-2 py-0.5 font-semibold text-indigo-300">
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset ${ACTION_BADGE_STYLES[c.actionType]}`}
+                                >
                                   {c.actionType}
                                 </span>
-                                <span className="text-slate-400">
-                                  {c.completedTasks}/{c.totalTasks} tasks
-                                </span>
                                 <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                     c.status === "ACTIVE"
-                                      ? "bg-emerald-500/15 text-emerald-300"
-                                      : "bg-slate-800 text-slate-400"
+                                      ? "bg-slate-100 text-slate-700"
+                                      : "bg-slate-100 text-slate-500"
                                   }`}
                                 >
                                   {c.status}
                                 </span>
                                 {c.isOwner && (
-                                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
                                     Your Campaign
                                   </span>
                                 )}
                                 {c.hasClaimed && (
-                                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                                    Completed by You
+                                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                    Claimed
                                   </span>
                                 )}
                               </div>
-                              <a
-                                href={c.targetUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1.5 block truncate text-sky-300 hover:underline"
-                              >
-                                {c.targetUrl}
-                              </a>
+
+                              <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                                +{c.rewardTokens} Tokens
+                              </span>
                             </div>
-                            <div className="text-right">
-                              <p className="font-semibold text-emerald-300">
-                                +{c.rewardTokens} / task
+
+                            <div className="space-y-1.5">
+                              <p className="truncate text-xs text-slate-500">
+                                Target URL
                               </p>
-                              <p className="text-slate-500">
-                                Locked: {c.lockedTokens}
-                              </p>
+                              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2">
+                                <span className="truncate text-xs font-medium text-slate-700">
+                                  {c.targetUrl}
+                                </span>
+                                <a
+                                  href={c.targetUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-600 transition hover:border-indigo-200 hover:bg-indigo-50"
+                                >
+                                  Open Link ↗
+                                </a>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-medium text-slate-600">
+                                  Progress
+                                </span>
+                                <span className="font-semibold text-slate-900">
+                                  {c.completedTasks} / {c.totalTasks} tasks
+                                </span>
+                              </div>
+                              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500 transition-all"
+                                  style={{ width: `${progressPct}%` }}
+                                />
+                              </div>
                             </div>
                           </div>
 
-                          {canClaim && (
-                            <form
-                              onSubmit={(e) => handleCompleteTask(e, c.id)}
-                              className="grid gap-2 border-t border-slate-800 pt-3 sm:grid-cols-5"
-                            >
-                              <input
-                                type="text"
-                                required
-                                minLength={2}
-                                placeholder="@your_handle"
-                                value={claimValue.socialHandle}
-                                onChange={(e) =>
-                                  setClaimInputs((prev) => ({
-                                    ...prev,
-                                    [c.id]: {
-                                      ...claimValue,
-                                      socialHandle: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                              />
-                              <input
-                                type="url"
-                                required
-                                placeholder="https://proof-link..."
-                                value={claimValue.proofUrl}
-                                onChange={(e) =>
-                                  setClaimInputs((prev) => ({
-                                    ...prev,
-                                    [c.id]: {
-                                      ...claimValue,
-                                      proofUrl: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                              />
-                              <button
-                                type="submit"
-                                disabled={submitting === `claim:${c.id}`}
-                                className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                              >
-                                {submitting === `claim:${c.id}`
-                                  ? "Verifying..."
-                                  : "Complete & Earn"}
-                              </button>
-                            </form>
-                          )}
-                        </div>
+                          <div className="mt-5 border-t border-slate-100 pt-4">
+                            {canClaim ? (
+                              <div className="space-y-3">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenClaimId(isDrawerOpen ? null : c.id)
+                                  }
+                                  className={`w-full rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
+                                    isDrawerOpen
+                                      ? "border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                      : "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                                  }`}
+                                >
+                                  {isDrawerOpen
+                                    ? "Cancel Submission"
+                                    : "Complete Task"}
+                                </button>
+
+                                {isDrawerOpen && (
+                                  <form
+                                    onSubmit={(e) =>
+                                      handleCompleteTask(e, c.id)
+                                    }
+                                    className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50 p-4"
+                                  >
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-700">
+                                        Your Social Handle
+                                      </label>
+                                      <input
+                                        type="text"
+                                        required
+                                        minLength={2}
+                                        placeholder="@your_handle"
+                                        value={claimValue.socialHandle}
+                                        onChange={(e) =>
+                                          setClaimInputs((prev) => ({
+                                            ...prev,
+                                            [c.id]: {
+                                              ...claimValue,
+                                              socialHandle: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-700">
+                                        Proof Screenshot / Action URL
+                                      </label>
+                                      <input
+                                        type="url"
+                                        required
+                                        placeholder="https://..."
+                                        value={claimValue.proofUrl}
+                                        onChange={(e) =>
+                                          setClaimInputs((prev) => ({
+                                            ...prev,
+                                            [c.id]: {
+                                              ...claimValue,
+                                              proofUrl: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                      />
+                                    </div>
+                                    <button
+                                      type="submit"
+                                      disabled={submitting === `claim:${c.id}`}
+                                      className="w-full rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                      {submitting === `claim:${c.id}`
+                                        ? "Verifying..."
+                                        : `Submit Proof & Earn +${c.rewardTokens} Tokens`}
+                                    </button>
+                                  </form>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between text-xs text-slate-500">
+                                <span>
+                                  {c.isOwner
+                                    ? "You created this campaign"
+                                    : c.hasClaimed
+                                      ? "Reward already credited"
+                                      : user.isSuspended
+                                        ? "Account suspended"
+                                        : "Campaign completed"}
+                                </span>
+                                <span className="font-mono text-[11px]">
+                                  Locked: {c.lockedTokens}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </article>
                       );
                     })}
                   </div>
                 )}
               </section>
+            )}
 
-              <div className="space-y-6">
-                <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                  <h2 className="text-base font-semibold text-white">
-                    Your bKash Deposits ({deposits.length})
+            {/* TAB 2: LAUNCH CAMPAIGN (PROMOTE) */}
+            {activeTab === "promote" && (
+              <section className="mx-auto grid max-w-4xl grid-cols-1 gap-8 lg:grid-cols-5">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8 lg:col-span-3">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Launch a Promotion Campaign
                   </h2>
-                  {!user ? (
-                    <p className="mt-4 text-sm text-slate-400">
-                      Sign in with Google to view your token top-up history.
-                    </p>
-                  ) : deposits.length === 0 ? (
-                    <p className="mt-4 text-sm text-slate-400">
-                      No bKash deposit requests submitted yet.
-                    </p>
-                  ) : (
-                    <div className="mt-4 space-y-3">
-                      {deposits.map((d) => (
-                        <div
-                          key={d.id}
-                          className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
-                        >
-                          <div>
-                            <p className="font-mono font-semibold text-white">
-                              TrxID: {d.bkashTrxId}
-                            </p>
-                            <p className="mt-1 text-slate-400">
-                              {d.bdtAmount} BDT →{" "}
-                              {d.tokensRequested.toLocaleString()} tokens (from{" "}
-                              {d.senderBkash})
-                            </p>
-                            {d.adminNote && (
-                              <p className="mt-1 text-[11px] text-slate-500">
-                                Note: {d.adminNote}
-                              </p>
-                            )}
-                          </div>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 font-medium ${
-                              d.status === "PENDING"
-                                ? "bg-amber-500/15 text-amber-300"
-                                : d.status === "APPROVED"
-                                  ? "bg-emerald-500/15 text-emerald-300"
-                                  : "bg-rose-500/15 text-rose-300"
-                            }`}
-                          >
-                            {d.status}
-                          </span>
-                        </div>
-                      ))}
+                  <p className="mt-1 text-xs text-slate-500">
+                    Tokens are locked upfront in an atomic transaction and paid
+                    out per verified completion.
+                  </p>
+
+                  <form
+                    onSubmit={handleCreateCampaign}
+                    className="mt-6 space-y-5"
+                  >
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Engagement Action
+                      </label>
+                      <div className="mt-2 grid grid-cols-3 gap-2">
+                        {(["FOLLOW", "LIKE", "COMMENT"] as const).map(
+                          (type) => (
+                            <button
+                              key={type}
+                              type="button"
+                              onClick={() => setActionType(type)}
+                              className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                                actionType === type
+                                  ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              {type}
+                            </button>
+                          )
+                        )}
+                      </div>
                     </div>
-                  )}
-                </section>
 
-                <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                  <h2 className="text-base font-semibold text-white">
-                    Your bKash Withdrawals ({withdrawals.length})
-                  </h2>
-                  {!user ? (
-                    <p className="mt-4 text-sm text-slate-400">
-                      Sign in with Google to view your withdrawal ledger.
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Target Social URL
+                      </label>
+                      <input
+                        type="url"
+                        required
+                        placeholder="https://instagram.com/yourhandle"
+                        value={targetUrl}
+                        onChange={(e) => setTargetUrl(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Reward per Task (Tokens)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100000}
+                          required
+                          value={rewardTokens}
+                          onChange={(e) =>
+                            setRewardTokens(Number(e.target.value))
+                          }
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Total Tasks
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100000}
+                          required
+                          value={totalTasks}
+                          onChange={(e) =>
+                            setTotalTasks(Number(e.target.value))
+                          }
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        user.isSuspended ||
+                        remainingAfterLock < 0 ||
+                        submitting === "campaign"
+                      }
+                      className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {submitting === "campaign"
+                        ? "Locking Tokens..."
+                        : remainingAfterLock < 0
+                          ? "Insufficient Token Balance"
+                          : `Lock ${estimatedLock.toLocaleString()} Tokens & Launch`}
+                    </button>
+                  </form>
+                </div>
+
+                {/* Sticky Live Cost Breakdown Card */}
+                <aside className="lg:col-span-2">
+                  <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs lg:sticky lg:top-24">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Live Cost Breakdown
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Calculated at {config.platformFeePercent}% platform fee.
                     </p>
+
+                    <dl className="mt-5 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <dt className="text-slate-600">Reward Pool</dt>
+                        <dd className="font-semibold text-slate-900">
+                          {basePool.toLocaleString()} tokens
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <dt className="text-slate-600">
+                          Platform Fee ({perTaskFee}/task)
+                        </dt>
+                        <dd className="font-semibold text-slate-900">
+                          {estimatedFee.toLocaleString()} tokens
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-sm">
+                        <dt className="font-bold text-slate-900">
+                          Total Token Lock
+                        </dt>
+                        <dd className="font-bold text-indigo-600">
+                          {estimatedLock.toLocaleString()} tokens
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+                        <dt className="text-slate-600">Current Balance</dt>
+                        <dd className="font-medium text-slate-800">
+                          {user.availableTokens.toLocaleString()} tokens
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <dt className="text-slate-600">Remaining Balance</dt>
+                        <dd
+                          className={`font-bold ${
+                            remainingAfterLock < 0
+                              ? "text-rose-600"
+                              : "text-emerald-600"
+                          }`}
+                        >
+                          {remainingAfterLock.toLocaleString()} tokens
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {remainingAfterLock < 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("wallet")}
+                        className="mt-5 w-full rounded-xl border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                      >
+                        Top up Tokens via bKash →
+                      </button>
+                    )}
+                  </div>
+                </aside>
+              </section>
+            )}
+
+            {/* TAB 3: WALLET & BKASH */}
+            {activeTab === "wallet" && (
+              <div className="space-y-8">
+                <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                  {/* Left Card: Buy Tokens via bKash */}
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Buy Tokens via bKash
+                      </h2>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                        Gmail OTP Required
+                      </span>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                      <div>
+                        <p className="text-[11px] font-medium text-emerald-800">
+                          Send Money to bKash Number
+                        </p>
+                        <p className="mt-0.5 font-mono text-base font-bold text-emerald-950">
+                          {config.bkashMerchantNumber}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyMerchant}
+                        className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs transition hover:bg-emerald-50"
+                      >
+                        {copiedMerchant ? "Copied!" : "Copy Number"}
+                      </button>
+                    </div>
+
+                    <form
+                      onSubmit={handleCreateDeposit}
+                      className="mt-5 space-y-4"
+                    >
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Sender bKash Number
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="01712345678"
+                          value={senderBkash}
+                          onChange={(e) => setSenderBkash(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">
+                            bKash TrxID
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            minLength={6}
+                            maxLength={20}
+                            placeholder="8N7A6B5C4D"
+                            value={depositTrxId}
+                            onChange={(e) => setDepositTrxId(e.target.value)}
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm uppercase text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Amount Sent (BDT)
+                          </label>
+                          <input
+                            type="number"
+                            min={50}
+                            max={50000}
+                            step={1}
+                            required
+                            value={depositBdt}
+                            onChange={(e) =>
+                              setDepositBdt(Number(e.target.value))
+                            }
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-2.5 text-xs">
+                        <span className="text-slate-600">
+                          Tokens to Credit
+                        </span>
+                        <span className="font-bold text-emerald-700">
+                          {estimatedDepositTokens.toLocaleString()} tokens
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Gmail 6-Digit OTP
+                          </label>
+                          <button
+                            type="button"
+                            disabled={
+                              user.isSuspended ||
+                              depositOtpCooldown > 0 ||
+                              submitting === "otp:DEPOSIT"
+                            }
+                            onClick={() => handleSendOtp("DEPOSIT")}
+                            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                          >
+                            {submitting === "otp:DEPOSIT"
+                              ? "Sending..."
+                              : depositOtpCooldown > 0
+                                ? `Resend in ${depositOtpCooldown}s`
+                                : "Send OTP to Gmail"}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          minLength={6}
+                          maxLength={6}
+                          pattern="\d{6}"
+                          placeholder="123456"
+                          value={depositOtpCode}
+                          onChange={(e) => setDepositOtpCode(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={
+                          user.isSuspended || submitting === "deposit"
+                        }
+                        className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {submitting === "deposit"
+                          ? "Verifying OTP & Submitting..."
+                          : "Submit bKash Deposit"}
+                      </button>
+                    </form>
+                  </section>
+
+                  {/* Right Card: Withdraw to bKash */}
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Withdraw to bKash
+                      </h2>
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
+                        Min {config.minWithdrawalTokens} tokens
+                      </span>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50 p-4">
+                      <div>
+                        <p className="text-[11px] font-medium text-slate-500">
+                          Available for Payout
+                        </p>
+                        <p className="mt-0.5 text-base font-bold text-slate-900">
+                          {user.availableTokens.toLocaleString()} tokens{" "}
+                          <span className="text-sm font-semibold text-emerald-600">
+                            (৳{availableBdt} BDT)
+                          </span>
+                        </p>
+                      </div>
+                      <span className="text-xs font-medium text-slate-500">
+                        1 token = {config.tokenToBdtRate} BDT
+                      </span>
+                    </div>
+
+                    <form
+                      onSubmit={handleCreateWithdrawal}
+                      className="mt-5 space-y-4"
+                    >
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Recipient bKash Number
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="01712345678"
+                          value={bkashPhone}
+                          onChange={(e) => setBkashPhone(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Tokens to Withdraw
+                        </label>
+                        <input
+                          type="number"
+                          min={config.minWithdrawalTokens}
+                          max={1000000}
+                          step={1}
+                          required
+                          value={withdrawTokens}
+                          onChange={(e) =>
+                            setWithdrawTokens(Number(e.target.value))
+                          }
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-2.5 text-xs">
+                        <span className="text-slate-600">
+                          Estimated bKash Payout
+                        </span>
+                        <span className="font-bold text-indigo-700">
+                          ৳{estimatedBdt} BDT
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Gmail 6-Digit OTP
+                          </label>
+                          <button
+                            type="button"
+                            disabled={
+                              user.isSuspended ||
+                              withdrawOtpCooldown > 0 ||
+                              submitting === "otp:WITHDRAWAL"
+                            }
+                            onClick={() => handleSendOtp("WITHDRAWAL")}
+                            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                          >
+                            {submitting === "otp:WITHDRAWAL"
+                              ? "Sending..."
+                              : withdrawOtpCooldown > 0
+                                ? `Resend in ${withdrawOtpCooldown}s`
+                                : "Send OTP to Gmail"}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          minLength={6}
+                          maxLength={6}
+                          pattern="\d{6}"
+                          placeholder="123456"
+                          value={withdrawOtpCode}
+                          onChange={(e) => setWithdrawOtpCode(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={
+                          user.isSuspended || submitting === "withdrawal"
+                        }
+                        className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {submitting === "withdrawal"
+                          ? "Verifying OTP & Holding..."
+                          : "Request bKash Payout"}
+                      </button>
+                    </form>
+                  </section>
+                </div>
+
+                {/* Tabbed Transaction History */}
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Transaction History
+                    </h2>
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryTab("deposits")}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                          historyTab === "deposits"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Deposit History ({deposits.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryTab("withdrawals")}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                          historyTab === "withdrawals"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Withdrawal History ({withdrawals.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {historyTab === "deposits" ? (
+                    deposits.length === 0 ? (
+                      <p className="mt-6 rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                        No bKash deposit requests submitted yet.
+                      </p>
+                    ) : (
+                      <div className="mt-4 overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                            <tr>
+                              <th className="py-3 pr-4 font-semibold">TrxID</th>
+                              <th className="py-3 pr-4 font-semibold">Sender</th>
+                              <th className="py-3 pr-4 font-semibold">Amount</th>
+                              <th className="py-3 pr-4 font-semibold">Tokens</th>
+                              <th className="py-3 font-semibold">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {deposits.map((d) => (
+                              <tr key={d.id}>
+                                <td className="py-3.5 pr-4 font-mono font-semibold text-slate-900">
+                                  {d.bkashTrxId}
+                                </td>
+                                <td className="py-3.5 pr-4 font-mono text-slate-600">
+                                  {d.senderBkash}
+                                </td>
+                                <td className="py-3.5 pr-4 font-medium text-slate-900">
+                                  ৳{d.bdtAmount}
+                                </td>
+                                <td className="py-3.5 pr-4 font-semibold text-emerald-700">
+                                  +{d.tokensRequested.toLocaleString()}
+                                </td>
+                                <td className="py-3.5">
+                                  <span
+                                    className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      d.status === "PENDING"
+                                        ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                        : d.status === "APPROVED"
+                                          ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                          : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                                    }`}
+                                  >
+                                    {d.status}
+                                  </span>
+                                  {d.adminNote && (
+                                    <span className="ml-2 text-[11px] text-slate-500">
+                                      {d.adminNote}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )
                   ) : withdrawals.length === 0 ? (
-                    <p className="mt-4 text-sm text-slate-400">
+                    <p className="mt-6 rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
                       No withdrawal requests submitted yet.
                     </p>
                   ) : (
-                    <div className="mt-4 space-y-3">
-                      {withdrawals.map((w) => (
-                        <div
-                          key={w.id}
-                          className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
-                        >
-                          <div>
-                            <p className="font-semibold text-white">
-                              {w.bkashPhone}
-                            </p>
-                            <p className="mt-1 text-slate-400">
-                              {w.tokensAmount.toLocaleString()} tokens →{" "}
-                              {w.bdtAmount} BDT
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 font-medium ${
-                                w.status === "PENDING"
-                                  ? "bg-amber-500/15 text-amber-300"
-                                  : w.status === "COMPLETED"
-                                    ? "bg-emerald-500/15 text-emerald-300"
-                                    : "bg-rose-500/15 text-rose-300"
-                              }`}
-                            >
-                              {w.status}
-                            </span>
-                            {w.bkashTrxId && (
-                              <p className="mt-1 font-mono text-[11px] text-slate-500">
-                                TrxID: {w.bkashTrxId}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="py-3 pr-4 font-semibold">
+                              bKash Number
+                            </th>
+                            <th className="py-3 pr-4 font-semibold">Tokens</th>
+                            <th className="py-3 pr-4 font-semibold">Payout</th>
+                            <th className="py-3 pr-4 font-semibold">TrxID</th>
+                            <th className="py-3 font-semibold">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {withdrawals.map((w) => (
+                            <tr key={w.id}>
+                              <td className="py-3.5 pr-4 font-mono font-semibold text-slate-900">
+                                {w.bkashPhone}
+                              </td>
+                              <td className="py-3.5 pr-4 font-medium text-slate-700">
+                                {w.tokensAmount.toLocaleString()}
+                              </td>
+                              <td className="py-3.5 pr-4 font-semibold text-indigo-700">
+                                ৳{w.bdtAmount} BDT
+                              </td>
+                              <td className="py-3.5 pr-4 font-mono text-slate-600">
+                                {w.bkashTrxId || "—"}
+                              </td>
+                              <td className="py-3.5">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    w.status === "PENDING"
+                                      ? "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20"
+                                      : w.status === "COMPLETED"
+                                        ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                                        : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                                  }`}
+                                >
+                                  {w.status === "COMPLETED" ? "PAID" : w.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   )}
                 </section>
               </div>
-            </div>
-          </>
+            )}
+          </div>
         )}
       </main>
     </div>

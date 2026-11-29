@@ -3,46 +3,57 @@ import { RISK_DISCLOSURE } from "@/lib/compliance/risk-disclosure";
 
 export default function TermsPage() {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-3xl space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
-          <div>
-            <div className="flex items-center gap-3">
-              <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
-                Version {RISK_DISCLOSURE.version}
-              </span>
-              <span className="text-xs text-slate-400">
-                Effective {RISK_DISCLOSURE.effectiveDate}
-              </span>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="border-b border-slate-200/80 bg-white">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-xs font-bold text-white shadow-xs">
+              ST
             </div>
-            <h1 className="mt-3 text-3xl font-bold tracking-tight text-white">
-              {RISK_DISCLOSURE.title}
-            </h1>
-            <p className="mt-2 text-sm text-slate-400">
-              {RISK_DISCLOSURE.subtitle}
-            </p>
+            <span className="text-sm font-semibold text-slate-900">
+              Social Token Hub
+            </span>
           </div>
           <Link
             href="/"
-            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
           >
             Back to Hub
           </Link>
         </div>
+      </header>
 
-        <div className="space-y-5">
+      <main className="mx-auto max-w-4xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+              Version {RISK_DISCLOSURE.version}
+            </span>
+            <span className="text-xs font-medium text-slate-500">
+              Effective {RISK_DISCLOSURE.effectiveDate}
+            </span>
+          </div>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            {RISK_DISCLOSURE.title}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            {RISK_DISCLOSURE.subtitle}
+          </p>
+        </div>
+
+        <div className="space-y-4">
           {RISK_DISCLOSURE.sections.map((section) => (
             <section
               key={section.id}
-              className="rounded-xl border border-slate-800 bg-slate-900/70 p-6"
+              className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8"
             >
-              <h2 className="text-lg font-semibold text-white">
+              <h2 className="text-base font-bold text-slate-900 sm:text-lg">
                 {section.title}
               </h2>
-              <p className="mt-2 text-sm font-medium text-emerald-300/90">
+              <p className="mt-2 text-sm font-medium text-emerald-700">
                 {section.summary}
               </p>
-              <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-300">
+              <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-600">
                 {section.details.map((detail) => (
                   <li key={detail}>{detail}</li>
                 ))}
@@ -51,20 +62,23 @@ export default function TermsPage() {
           ))}
         </div>
 
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-amber-200">
-          <p className="font-semibold text-amber-100">
-            Required Consent Statements at Registration
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-6 text-sm text-amber-950 shadow-xs sm:p-8">
+          <p className="font-bold text-amber-950">
+            Required Consent Statements at Activation
           </p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-amber-200/90">
+          <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-amber-900">
             <li>{RISK_DISCLOSURE.checkboxes.acceptTermsLabel}</li>
             <li>{RISK_DISCLOSURE.checkboxes.acknowledgeRiskLabel}</li>
           </ul>
-          <p className="mt-3 text-xs text-amber-300/80">
+          <p className="mt-4 text-xs text-amber-800">
             Acceptance is recorded immutably with your user ID, terms version (
-            <code>{RISK_DISCLOSURE.version}</code>), timestamp, and IP address.
+            <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
+              {RISK_DISCLOSURE.version}
+            </code>
+            ), timestamp, and IP address.
           </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
