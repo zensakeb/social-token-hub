@@ -769,7 +769,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const headerName = user?.displayName || user?.name || user?.email || "User";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
@@ -793,6 +793,12 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
               className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
             >
               Terms ({riskDisclosure.version})
+            </Link>
+            <Link
+              href="/privacy"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            >
+              Privacy
             </Link>
 
             {user?.role === "ADMIN" && (
@@ -863,7 +869,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-8 px-4 py-8 sm:px-6 lg:px-8">
         {banner && (
           <div
             role="status"
@@ -961,12 +967,19 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                 Continue with Google
               </a>
               <p className="text-xs text-slate-500">
-                Requires completing your profile and accepting{" "}
+                Requires completing your profile and accepting our{" "}
                 <Link
                   href="/terms"
                   className="font-medium text-indigo-600 underline hover:text-indigo-500"
                 >
                   Terms &amp; Risk Disclosure ({riskDisclosure.version})
+                </Link>{" "}
+                and{" "}
+                <Link
+                  href="/privacy"
+                  className="font-medium text-indigo-600 underline hover:text-indigo-500"
+                >
+                  Privacy Policy
                 </Link>
                 .
               </p>
@@ -990,12 +1003,20 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                   accept the risk disclosure to activate your account.
                 </p>
               </div>
-              <Link
-                href="/terms"
-                className="text-xs font-semibold text-indigo-600 underline hover:text-indigo-500"
-              >
-                Full Terms
-              </Link>
+              <div className="flex items-center gap-3">
+                <Link
+                  href="/privacy"
+                  className="text-xs font-semibold text-indigo-600 underline hover:text-indigo-500"
+                >
+                  Privacy Policy
+                </Link>
+                <Link
+                  href="/terms"
+                  className="text-xs font-semibold text-indigo-600 underline hover:text-indigo-500"
+                >
+                  Full Terms
+                </Link>
+              </div>
             </div>
 
             <form
@@ -2082,6 +2103,26 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </div>
         )}
       </main>
+
+      <footer className="border-t border-slate-200/80 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-slate-500 sm:px-6 lg:px-8">
+          <span>Social Token Hub · Verified Creator Marketplace</span>
+          <div className="flex items-center gap-5">
+            <Link
+              href="/terms"
+              className="font-medium text-slate-600 transition hover:text-slate-900"
+            >
+              Terms &amp; Risk Disclosure ({riskDisclosure.version})
+            </Link>
+            <Link
+              href="/privacy"
+              className="font-medium text-slate-600 transition hover:text-slate-900"
+            >
+              Privacy Policy
+            </Link>
+          </div>
+        </div>
+      </footer>
 
       {/* Profile Settings Modal */}
       {profileModalOpen && user && isActivated && (

@@ -14,12 +14,20 @@ export default function TermsPage() {
               Social Token Hub
             </span>
           </div>
-          <Link
-            href="/"
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-          >
-            Back to Hub
-          </Link>
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/privacy"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+            >
+              Privacy Policy
+            </Link>
+            <Link
+              href="/"
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            >
+              Back to Hub
+            </Link>
+          </div>
         </div>
       </header>
 
