@@ -38,6 +38,11 @@ enum DepositStatus {
   REJECTED
 }
 
+enum OtpPurpose {
+  DEPOSIT
+  WITHDRAWAL
+}
+
 enum LedgerEntryType {
   SIGNUP_BONUS
   DEPOSIT
@@ -63,20 +68,40 @@ enum WithdrawalStatus {
 }
 
 model User {
-  id              String              @id @default(uuid())
-  phone           String              @unique
-  passwordHash    String
-  role            UserRole            @default(USER)
-  availableTokens Int                 @default(0)
-  isSuspended     Boolean             @default(false)
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
-  consents        ConsentRecord[]
-  campaigns       Campaign[]
-  taskClaims      TaskClaim[]
-  depositRequests DepositRequest[]
-  ledgerEntries   LedgerEntry[]
-  withdrawals     WithdrawalRequest[]
+  id                     String              @id @default(uuid())
+  email                  String              @unique
+  googleSub              String?             @unique
+  name                   String?
+  phone                  String?             @unique
+  passwordHash           String?
+  role                   UserRole            @default(USER)
+  availableTokens        Int                 @default(0)
+  hasAcceptedLatestTerms Boolean             @default(false)
+  isSuspended            Boolean             @default(false)
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+  consents               ConsentRecord[]
+  campaigns              Campaign[]
+  taskClaims             TaskClaim[]
+  depositRequests        DepositRequest[]
+  ledgerEntries          LedgerEntry[]
+  withdrawals            WithdrawalRequest[]
+  otpChallenges          EmailOtpChallenge[]
+}
+
+model EmailOtpChallenge {
+  id         String     @id @default(cuid())
+  userId     String
+  email      String
+  purpose    OtpPurpose
+  codeHash   String
+  attempts   Int        @default(0)
+  consumedAt DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime   @default(now())
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
 }
 
 model ConsentRecord {

@@ -31,7 +31,7 @@ export async function GET() {
       take: 100,
       include: {
         user: {
-          select: { phone: true },
+          select: { phone: true, email: true },
         },
       },
     });
@@ -41,7 +41,7 @@ export async function GET() {
         withdrawals: withdrawals.map((w) => ({
           id: w.id,
           userId: w.userId,
-          userPhone: w.user.phone,
+          userPhone: w.user.phone ?? w.user.email,
           bkashPhone: w.bkashPhone,
           tokensAmount: w.tokensAmount,
           bdtAmount: w.bdtAmount.toString(),

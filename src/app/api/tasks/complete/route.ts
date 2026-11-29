@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
       async (tx) => {
         const worker = await tx.user.findUnique({
           where: { id: session.userId },
-          select: { isSuspended: true },
+          select: { isSuspended: true, hasAcceptedLatestTerms: true },
         });
         if (!worker) {
           throw new TaskClaimRuleError("Account not found", 401);
@@ -73,6 +73,12 @@ export async function POST(request: NextRequest) {
         if (worker.isSuspended) {
           throw new TaskClaimRuleError(
             "Account is suspended and cannot submit task claims",
+            403
+          );
+        }
+        if (!worker.hasAcceptedLatestTerms) {
+          throw new TaskClaimRuleError(
+            "You must accept the latest Terms & Risk Disclosure before completing tasks",
             403
           );
         }

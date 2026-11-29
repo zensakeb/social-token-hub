@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { getEnv } from "@/lib/env";
+import { verifyAndConsumeEmailOtp } from "@/lib/otp";
 import { createDepositSchema } from "@/lib/validation";
 
 export async function GET() {
@@ -61,6 +62,15 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
+    if (!user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        {
+          error:
+            "You must accept the latest Terms & Risk Disclosure before submitting deposits",
+        },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json().catch(() => null);
     const parsed = createDepositSchema.safeParse(body);
@@ -77,7 +87,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { senderBkash, bkashTrxId, bdtAmount } = parsed.data;
+    const { senderBkash, bkashTrxId, bdtAmount, otpCode } = parsed.data;
     const env = getEnv();
     const tokensRequested = Math.round(bdtAmount / env.TOKEN_TO_BDT_RATE);
 
@@ -88,18 +98,40 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const deposit = await prisma.depositRequest.create({
-      data: {
-        userId: user.id,
-        senderBkash,
-        bkashTrxId,
-        bdtAmount,
-        tokensRequested,
-        status: "PENDING",
-      },
-    });
+    const txResult = await prisma.$transaction(
+      async (tx) => {
+        const otpCheck = await verifyAndConsumeEmailOtp(
+          { userId: user.id, purpose: "DEPOSIT", code: otpCode },
+          tx
+        );
+        if (!otpCheck.ok) {
+          return { otpError: otpCheck };
+        }
 
-    return NextResponse.json({ deposit }, { status: 201 });
+        const deposit = await tx.depositRequest.create({
+          data: {
+            userId: user.id,
+            senderBkash,
+            bkashTrxId,
+            bdtAmount,
+            tokensRequested,
+            status: "PENDING",
+          },
+        });
+
+        return { deposit };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }
+    );
+
+    if ("otpError" in txResult && txResult.otpError) {
+      return NextResponse.json(
+        { error: txResult.otpError.error },
+        { status: txResult.otpError.status }
+      );
+    }
+
+    return NextResponse.json({ deposit: txResult.deposit }, { status: 201 });
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&

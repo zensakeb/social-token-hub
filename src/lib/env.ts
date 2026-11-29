@@ -15,6 +15,26 @@ const envSchema = z.object({
   JWT_SECRET: z
     .string()
     .min(32, "JWT_SECRET must be at least 32 characters for HS256 signing"),
+  GOOGLE_CLIENT_ID: z.string().trim().min(1, "GOOGLE_CLIENT_ID is required"),
+  GOOGLE_CLIENT_SECRET: z
+    .string()
+    .trim()
+    .min(1, "GOOGLE_CLIENT_SECRET is required"),
+  NEXT_PUBLIC_APP_URL: z
+    .string()
+    .trim()
+    .url("NEXT_PUBLIC_APP_URL must be a valid URL")
+    .transform((val) => val.replace(/\/+$/, "")),
+  SMTP_USER: z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val === "" ? undefined : val)),
+  SMTP_PASS: z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val === "" ? undefined : val)),
   COOKIE_SECURE: z
     .enum(["true", "false"])
     .optional()

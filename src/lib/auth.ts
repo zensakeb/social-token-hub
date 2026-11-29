@@ -6,18 +6,24 @@ import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db";
 
 export const SESSION_COOKIE_NAME = "sth_session";
+export const OAUTH_STATE_COOKIE_NAME = "oauth_state";
 const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 export interface SessionPayload {
   userId: string;
   role: UserRole;
+  email: string;
+  hasAcceptedLatestTerms: boolean;
 }
 
 export interface AuthenticatedUser {
   id: string;
-  phone: string;
+  email: string;
+  name: string | null;
+  phone: string | null;
   role: UserRole;
   availableTokens: number;
+  hasAcceptedLatestTerms: boolean;
   isSuspended: boolean;
   createdAt: Date;
 }
@@ -26,7 +32,7 @@ function getJwtSecretBytes(): Uint8Array {
   return new TextEncoder().encode(getEnv().JWT_SECRET);
 }
 
-function shouldUseSecureCookie(): boolean {
+export function shouldUseSecureCookie(): boolean {
   const env = getEnv();
   if (env.COOKIE_SECURE !== undefined) {
     return env.COOKIE_SECURE;
@@ -48,7 +54,11 @@ export async function verifyPassword(
 export async function signSessionToken(
   payload: SessionPayload
 ): Promise<string> {
-  return new SignJWT({ role: payload.role })
+  return new SignJWT({
+    role: payload.role,
+    email: payload.email,
+    hasAcceptedLatestTerms: payload.hasAcceptedLatestTerms,
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.userId)
     .setIssuedAt()
@@ -67,7 +77,9 @@ export async function verifySessionToken(
     if (
       typeof payload.sub !== "string" ||
       typeof payload.role !== "string" ||
-      !["USER", "BUYER", "ADMIN"].includes(payload.role)
+      !["USER", "BUYER", "ADMIN"].includes(payload.role) ||
+      typeof payload.email !== "string" ||
+      typeof payload.hasAcceptedLatestTerms !== "boolean"
     ) {
       return null;
     }
@@ -75,6 +87,8 @@ export async function verifySessionToken(
     return {
       userId: payload.sub,
       role: payload.role as UserRole,
+      email: payload.email,
+      hasAcceptedLatestTerms: payload.hasAcceptedLatestTerms,
     };
   } catch {
     return null;
@@ -116,9 +130,12 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
     where: { id: session.userId },
     select: {
       id: true,
+      email: true,
+      name: true,
       phone: true,
       role: true,
       availableTokens: true,
+      hasAcceptedLatestTerms: true,
       isSuspended: true,
       createdAt: true,
     },
@@ -138,9 +155,12 @@ export async function requireAdminUser(): Promise<
     where: { id: session.userId },
     select: {
       id: true,
+      email: true,
+      name: true,
       phone: true,
       role: true,
       availableTokens: true,
+      hasAcceptedLatestTerms: true,
       isSuspended: true,
       createdAt: true,
     },

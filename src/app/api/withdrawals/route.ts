@@ -7,10 +7,8 @@ import {
   InsufficientBalanceError,
   executeLedgerEntry,
 } from "@/lib/ledger";
-import {
-  checkRateLimit,
-  rateLimitExceededResponse,
-} from "@/lib/rate-limit";
+import { verifyAndConsumeEmailOtp } from "@/lib/otp";
+import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { createWithdrawalSchema } from "@/lib/validation";
 
 const WITHDRAWAL_LIMIT = 3;
@@ -71,6 +69,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        {
+          error:
+            "You must accept the latest Terms & Risk Disclosure before requesting withdrawals",
+        },
+        { status: 403 }
+      );
+    }
+
     const rateLimit = checkRateLimit({
       key: `withdrawals:user:${user.id}`,
       limit: WITHDRAWAL_LIMIT,
@@ -98,7 +106,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { bkashPhone, tokensAmount } = parsed.data;
+    const { bkashPhone, tokensAmount, otpCode } = parsed.data;
     const env = getEnv();
 
     if (tokensAmount < env.MIN_WITHDRAWAL_TOKENS) {
@@ -140,6 +148,14 @@ export async function POST(request: NextRequest) {
           }
         }
 
+        const otpCheck = await verifyAndConsumeEmailOtp(
+          { userId: user.id, purpose: "WITHDRAWAL", code: otpCode },
+          tx
+        );
+        if (!otpCheck.ok) {
+          return { otpError: otpCheck };
+        }
+
         const withdrawalId = crypto.randomUUID();
         const ledger = await executeLedgerEntry(tx, {
           userId: user.id,
@@ -173,6 +189,13 @@ export async function POST(request: NextRequest) {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }
     );
+
+    if ("otpError" in txResult && txResult.otpError) {
+      return NextResponse.json(
+        { error: txResult.otpError.error },
+        { status: txResult.otpError.status }
+      );
+    }
 
     return NextResponse.json(txResult, {
       status: txResult.deduplicated ? 200 : 201,

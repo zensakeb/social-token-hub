@@ -30,25 +30,28 @@ export const httpUrlSchema = z
     "URL must use http:// or https://"
   );
 
-export const registerSchema = z.object({
-  phone: bdPhoneSchema,
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(128, "Password must be at most 128 characters"),
-  role: z.enum(["USER", "BUYER"]).default("USER"),
+export const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, "OTP code must be 6 digits");
+
+export const sendOtpSchema = z.object({
+  purpose: z.enum(["DEPOSIT", "WITHDRAWAL"]),
+});
+
+export const registrationConsentSchema = z.object({
   termsVersion: z
     .string()
     .refine(
       isCurrentTermsVersion,
       "Please review and accept the latest terms version"
     ),
-  acceptTerms: z
+  acknowledgePlatformRisk: z
     .boolean()
-    .refine((val) => val === true, "You must accept the Platform Terms"),
-  acknowledgeRisk: z
+    .refine((val) => val === true, "You must acknowledge the Platform Risk Disclosure"),
+  acknowledgeTokenRules: z
     .boolean()
-    .refine((val) => val === true, "You must acknowledge the Risk Disclosure"),
+    .refine((val) => val === true, "You must agree to the Platform Terms & Token Rules"),
 });
 
 export const loginSchema = z.object({
@@ -79,6 +82,7 @@ export const createWithdrawalSchema = z.object({
     .int("Withdrawal amount must be a whole number of tokens")
     .min(1, "Withdrawal amount must be positive")
     .max(1000000, "Maximum withdrawal is 1,000,000 tokens"),
+  otpCode: otpCodeSchema,
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
 
@@ -107,6 +111,7 @@ export const createDepositSchema = z.object({
     .int("BDT amount must be a whole number")
     .min(50, "Minimum deposit is 50 BDT")
     .max(50000, "Maximum deposit is 50,000 BDT"),
+  otpCode: otpCodeSchema,
 });
 
 export const adminDepositActionSchema = z.object({

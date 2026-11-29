@@ -34,6 +34,7 @@ export async function GET() {
           select: {
             id: true,
             phone: true,
+            email: true,
             availableTokens: true,
             isSuspended: true,
           },
@@ -61,7 +62,7 @@ export async function GET() {
           clawbackReason: c.clawbackReason,
           clawedBackAt: c.clawedBackAt,
           createdAt: c.createdAt,
-          workerPhone: c.worker.phone,
+          workerPhone: c.worker.phone ?? c.worker.email,
           workerAvailableTokens: c.worker.availableTokens,
           workerSuspended: c.worker.isSuspended,
           campaignActionType: c.campaign.actionType,

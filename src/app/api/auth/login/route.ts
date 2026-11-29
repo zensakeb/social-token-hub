@@ -46,7 +46,11 @@ export async function POST(request: NextRequest) {
     const { phone, password } = parsed.data;
     const user = await prisma.user.findUnique({ where: { phone } });
 
-    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    if (
+      !user ||
+      !user.passwordHash ||
+      !(await verifyPassword(password, user.passwordHash))
+    ) {
       return NextResponse.json(
         { error: "Invalid phone number or password" },
         { status: 401 }
@@ -63,6 +67,8 @@ export async function POST(request: NextRequest) {
     const token = await signSessionToken({
       userId: user.id,
       role: user.role,
+      email: user.email,
+      hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
     });
     await setSessionCookie(token);
 
@@ -70,9 +76,12 @@ export async function POST(request: NextRequest) {
       {
         user: {
           id: user.id,
+          email: user.email,
+          name: user.name,
           phone: user.phone,
           role: user.role,
           availableTokens: user.availableTokens,
+          hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
           isSuspended: user.isSuspended,
           createdAt: user.createdAt,
         },

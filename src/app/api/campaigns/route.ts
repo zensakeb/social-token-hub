@@ -9,9 +9,14 @@ import {
 } from "@/lib/ledger";
 import { createCampaignSchema } from "@/lib/validation";
 
-function maskPhone(phone: string): string {
-  if (phone.length < 7) return "***";
-  return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+function maskIdentifier(phone: string | null, email: string): string {
+  if (phone && phone.length >= 7) {
+    return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+  }
+  const [local, domain] = email.split("@");
+  if (!domain) return "***";
+  const prefix = local.slice(0, 2);
+  return `${prefix}***@${domain}`;
 }
 
 export async function GET() {
@@ -25,7 +30,7 @@ export async function GET() {
       take: 50,
       include: {
         buyer: {
-          select: { phone: true },
+          select: { phone: true, email: true },
         },
         claims: session
           ? {
@@ -49,7 +54,7 @@ export async function GET() {
           lockedTokens: c.lockedTokens,
           status: c.status,
           createdAt: c.createdAt,
-          buyerPhoneMasked: maskPhone(c.buyer.phone),
+          buyerPhoneMasked: maskIdentifier(c.buyer.phone, c.buyer.email),
           isOwner: session?.userId === c.buyerId,
           hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
         })),
@@ -81,6 +86,15 @@ export async function POST(request: NextRequest) {
     if (user.isSuspended) {
       return NextResponse.json(
         { error: "Account is suspended" },
+        { status: 403 }
+      );
+    }
+    if (!user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        {
+          error:
+            "You must accept the latest Terms & Risk Disclosure before creating campaigns",
+        },
         { status: 403 }
       );
     }

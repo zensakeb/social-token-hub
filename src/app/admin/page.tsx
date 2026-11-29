@@ -9,7 +9,7 @@ async function AdminGate() {
     redirect("/");
   }
 
-  return <AdminDashboard adminPhone={user.phone} />;
+  return <AdminDashboard adminPhone={user.phone ?? user.email} />;
 }
 
 export default function AdminPage() {
