@@ -1,22 +1,36 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { RiskDisclosureDocument } from "@/lib/compliance/risk-disclosure";
 
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT";
-type OtpPurpose = "REGISTER" | "DEPOSIT" | "WITHDRAWAL";
+type OtpPurpose = "DEPOSIT" | "WITHDRAWAL";
 type WorkspaceTab = "earn" | "promote" | "wallet";
 type HistoryTab = "deposits" | "withdrawals";
+
+interface SocialHandles {
+  instagram?: string;
+  facebook?: string;
+  x?: string;
+  youtube?: string;
+  tiktok?: string;
+}
 
 interface UserInfo {
   id: string;
   email: string;
   name: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
   phone: string | null;
+  bkashNumber: string | null;
+  socialHandles: SocialHandles | null;
   role: UserRole;
   availableTokens: number;
+  profileCompleted: boolean;
   hasAcceptedLatestTerms: boolean;
   isSuspended?: boolean;
   createdAt: string;
@@ -91,6 +105,86 @@ const ACTION_BADGE_STYLES: Record<ActionType, string> = {
   COMMENT: "bg-amber-50 text-amber-700 ring-amber-600/20",
 };
 
+const SOCIAL_PLATFORMS: Array<{
+  key: keyof SocialHandles;
+  label: string;
+  tag: string;
+  placeholder: string;
+}> = [
+  {
+    key: "instagram",
+    label: "Instagram",
+    tag: "IG",
+    placeholder: "@handle or profile link",
+  },
+  {
+    key: "facebook",
+    label: "Facebook",
+    tag: "FB",
+    placeholder: "Profile name or URL",
+  },
+  {
+    key: "x",
+    label: "X (Twitter)",
+    tag: "X",
+    placeholder: "@handle or profile link",
+  },
+  {
+    key: "youtube",
+    label: "YouTube",
+    tag: "YT",
+    placeholder: "@channel or URL",
+  },
+  {
+    key: "tiktok",
+    label: "TikTok",
+    tag: "TT",
+    placeholder: "@handle or profile link",
+  },
+];
+
+function getDefaultSocialHandle(handles: SocialHandles | null): string {
+  if (!handles) return "";
+  for (const platform of SOCIAL_PLATFORMS) {
+    const val = handles[platform.key]?.trim();
+    if (val) return val;
+  }
+  return "";
+}
+
+function AvatarPreview({
+  src,
+  fallback,
+  sizeClass = "h-9 w-9 text-xs",
+}: {
+  src: string | null | undefined;
+  fallback: string;
+  sizeClass?: string;
+}) {
+  const validSrc =
+    src && src.trim().startsWith("https://") ? src.trim() : null;
+  if (validSrc) {
+    return (
+      <Image
+        src={validSrc}
+        alt={fallback}
+        width={64}
+        height={64}
+        unoptimized
+        referrerPolicy="no-referrer"
+        className={`${sizeClass} shrink-0 rounded-full object-cover ring-1 ring-slate-200`}
+      />
+    );
+  }
+  return (
+    <span
+      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-full bg-indigo-600 font-bold text-white`}
+    >
+      {fallback.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
 export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [config, setConfig] = useState<HubConfig>({
@@ -114,12 +208,23 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [historyTab, setHistoryTab] = useState<HistoryTab>("deposits");
   const [openClaimId, setOpenClaimId] = useState<string | null>(null);
   const [copiedMerchant, setCopiedMerchant] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  // Mandatory Risk Disclosure Gate state
+  // Onboarding Profile + Consent state
+  const [onbDisplayName, setOnbDisplayName] = useState("");
+  const [onbAvatarUrl, setOnbAvatarUrl] = useState("");
+  const [onbPhone, setOnbPhone] = useState("");
+  const [onbBkash, setOnbBkash] = useState("");
+  const [sameAsPhone, setSameAsPhone] = useState(false);
+  const [onbHandles, setOnbHandles] = useState<SocialHandles>({});
   const [acknowledgePlatformRisk, setAcknowledgePlatformRisk] = useState(false);
   const [acknowledgeTokenRules, setAcknowledgeTokenRules] = useState(false);
-  const [registerOtpCode, setRegisterOtpCode] = useState("");
-  const [registerOtpCooldown, setRegisterOtpCooldown] = useState(0);
+
+  // Profile Edit Modal state
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editAvatarUrl, setEditAvatarUrl] = useState("");
+  const [editBkash, setEditBkash] = useState("");
+  const [editHandles, setEditHandles] = useState<SocialHandles>({});
 
   // Campaign form state
   const [actionType, setActionType] = useState<ActionType>("FOLLOW");
@@ -146,6 +251,28 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   >({});
 
   const [submitting, setSubmitting] = useState<string | null>(null);
+
+  const hydrateUserForms = useCallback((u: UserInfo) => {
+    setOnbDisplayName((prev) => prev || u.displayName || u.name || "");
+    setOnbAvatarUrl((prev) => prev || u.avatarUrl || "");
+    setOnbPhone((prev) => prev || u.phone || "");
+    setOnbBkash((prev) => prev || u.bkashNumber || "");
+    if (u.socialHandles) {
+      setOnbHandles((prev) =>
+        Object.keys(prev).length > 0 ? prev : u.socialHandles ?? {}
+      );
+    }
+
+    setEditDisplayName(u.displayName || u.name || "");
+    setEditAvatarUrl(u.avatarUrl || "");
+    setEditBkash(u.bkashNumber || "");
+    setEditHandles(u.socialHandles ?? {});
+
+    if (u.bkashNumber) {
+      setSenderBkash((prev) => prev || u.bkashNumber || "");
+      setBkashPhone((prev) => prev || u.bkashNumber || "");
+    }
+  }, []);
 
   const fetchDashboardState = useCallback(async () => {
     const [meRes, campRes] = await Promise.all([
@@ -204,6 +331,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         nextCampaigns,
       } = await fetchDashboardState();
       setUser(nextUser);
+      if (nextUser) {
+        hydrateUserForms(nextUser);
+      }
       if (nextConfig) {
         setConfig(nextConfig);
       }
@@ -218,7 +348,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     } finally {
       setLoading(false);
     }
-  }, [fetchDashboardState]);
+  }, [fetchDashboardState, hydrateUserForms]);
 
   useEffect(() => {
     let active = true;
@@ -238,6 +368,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         }) => {
           if (!active) return;
           setUser(nextUser);
+          if (nextUser) {
+            hydrateUserForms(nextUser);
+          }
           if (nextConfig) {
             setConfig(nextConfig);
           }
@@ -268,23 +401,18 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     return () => {
       active = false;
     };
-  }, [fetchDashboardState]);
+  }, [fetchDashboardState, hydrateUserForms]);
 
   useEffect(() => {
-    if (
-      registerOtpCooldown <= 0 &&
-      depositOtpCooldown <= 0 &&
-      withdrawOtpCooldown <= 0
-    ) {
+    if (depositOtpCooldown <= 0 && withdrawOtpCooldown <= 0) {
       return;
     }
     const timer = setInterval(() => {
-      setRegisterOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setDepositOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setWithdrawOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [registerOtpCooldown, depositOtpCooldown, withdrawOtpCooldown]);
+  }, [depositOtpCooldown, withdrawOtpCooldown]);
 
   const safeReward = Math.max(0, rewardTokens);
   const safeTasks = Math.max(0, totalTasks);
@@ -316,19 +444,23 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
-  async function handleAcceptTerms(e: FormEvent) {
+  async function handleOnboardingSubmit(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
-    setSubmitting("accept-terms");
+    setSubmitting("onboarding");
     try {
-      const res = await fetch("/api/auth/accept-terms", {
+      const res = await fetch("/api/profile/onboarding", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          displayName: onbDisplayName,
+          avatarUrl: onbAvatarUrl,
+          phone: onbPhone,
+          bkashNumber: sameAsPhone ? onbPhone : onbBkash,
+          socialHandles: onbHandles,
           termsVersion: riskDisclosure.version,
           acknowledgePlatformRisk,
           acknowledgeTokenRules,
-          otpCode: registerOtpCode,
         }),
       });
       const data = await res.json();
@@ -336,17 +468,56 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         const detail = data.details?.[0]?.message || data.error;
         setBanner({
           type: "error",
-          text: detail || "Could not record consent",
+          text: detail || "Could not complete profile onboarding",
         });
         return;
       }
-      setRegisterOtpCode("");
       setUser(data.user);
+      hydrateUserForms(data.user);
       setBanner({
         type: "success",
-        text: `Account activated! Risk disclosure (${riskDisclosure.version}) recorded.`,
+        text: `Profile saved & account activated! Risk disclosure (${riskDisclosure.version}) recorded.`,
       });
       await loadData();
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+  async function handleUpdateProfile(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    setSubmitting("profile-update");
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: editDisplayName,
+          avatarUrl: editAvatarUrl,
+          bkashNumber: editBkash,
+          socialHandles: editHandles,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = data.details?.[0]?.message || data.error;
+        setBanner({
+          type: "error",
+          text: detail || "Could not update profile",
+        });
+        return;
+      }
+      setUser(data.user);
+      if (data.user.bkashNumber) {
+        setSenderBkash(data.user.bkashNumber);
+        setBkashPhone(data.user.bkashNumber);
+      }
+      setProfileModalOpen(false);
+      setBanner({
+        type: "success",
+        text: "Profile settings updated.",
+      });
     } finally {
       setSubmitting(null);
     }
@@ -361,6 +532,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       setDeposits([]);
       setWithdrawals([]);
       setOpenClaimId(null);
+      setProfileModalOpen(false);
       setBanner({ type: "success", text: "Signed out." });
       await loadData();
     } finally {
@@ -380,9 +552,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       const data = await res.json();
       if (!res.ok) {
         if (typeof data.retryAfterSeconds === "number") {
-          if (purpose === "REGISTER") {
-            setRegisterOtpCooldown(data.retryAfterSeconds);
-          } else if (purpose === "DEPOSIT") {
+          if (purpose === "DEPOSIT") {
             setDepositOtpCooldown(data.retryAfterSeconds);
           } else {
             setWithdrawOtpCooldown(data.retryAfterSeconds);
@@ -396,9 +566,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       }
 
       const cooldown = Number(data.cooldownSeconds ?? 60);
-      if (purpose === "REGISTER") {
-        setRegisterOtpCooldown(cooldown);
-      } else if (purpose === "DEPOSIT") {
+      if (purpose === "DEPOSIT") {
         setDepositOtpCooldown(cooldown);
       } else {
         setWithdrawOtpCooldown(cooldown);
@@ -527,6 +695,28 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
+  function handleToggleClaimDrawer(campaignId: string) {
+    if (openClaimId === campaignId) {
+      setOpenClaimId(null);
+      return;
+    }
+    setOpenClaimId(campaignId);
+    const defaultHandle = getDefaultSocialHandle(user?.socialHandles ?? null);
+    if (defaultHandle) {
+      setClaimInputs((prev) => {
+        const existing = prev[campaignId];
+        if (existing?.socialHandle) return prev;
+        return {
+          ...prev,
+          [campaignId]: {
+            socialHandle: defaultHandle,
+            proofUrl: existing?.proofUrl ?? "",
+          },
+        };
+      });
+    }
+  }
+
   async function handleCompleteTask(e: FormEvent, campaignId: string) {
     e.preventDefault();
     setBanner(null);
@@ -570,13 +760,13 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
-  const isActivated = Boolean(user?.hasAcceptedLatestTerms);
+  const isActivated = Boolean(
+    user?.profileCompleted && user?.hasAcceptedLatestTerms
+  );
   const activeTaskCount = campaigns.filter(
     (c) => c.status === "ACTIVE" && c.completedTasks < c.totalTasks
   ).length;
-  const userInitial = (user?.name || user?.email || "U")
-    .slice(0, 1)
-    .toUpperCase();
+  const headerName = user?.displayName || user?.name || user?.email || "User";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -616,19 +806,33 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
             {user ? (
               <>
-                <div className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-slate-50 py-1 pl-1.5 pr-3 text-xs">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
-                    {userInitial}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isActivated) setProfileModalOpen(true);
+                  }}
+                  title={isActivated ? "Edit profile settings" : user.email}
+                  className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-slate-50 py-1 pl-1.5 pr-3 text-xs transition hover:border-slate-300 hover:bg-slate-100"
+                >
+                  <AvatarPreview
+                    src={user.avatarUrl}
+                    fallback={headerName}
+                    sizeClass="h-6 w-6 text-[11px]"
+                  />
+                  <span className="hidden max-w-[160px] truncate font-semibold text-slate-700 sm:inline">
+                    {headerName}
                   </span>
-                  <span className="hidden max-w-[160px] truncate font-medium text-slate-700 sm:inline">
-                    {user.email}
-                  </span>
+                  {isActivated && (
+                    <span className="text-[10px] font-medium text-indigo-600">
+                      Edit
+                    </span>
+                  )}
                   {user.isSuspended && (
                     <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
                       Suspended
                     </span>
                   )}
-                </div>
+                </button>
 
                 <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
                   {user.availableTokens.toLocaleString()} tokens
@@ -757,7 +961,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                 Continue with Google
               </a>
               <p className="text-xs text-slate-500">
-                Requires accepting{" "}
+                Requires completing your profile and accepting{" "}
                 <Link
                   href="/terms"
                   className="font-medium text-indigo-600 underline hover:text-indigo-500"
@@ -770,22 +974,20 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </section>
         )}
 
-        {/* Mandatory Risk Consent Gate */}
-        {user && !loading && !user.hasAcceptedLatestTerms && (
-          <section className="mx-auto max-w-2xl rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs sm:p-8">
+        {/* Complete Your Profile & Risk Consent Onboarding Card */}
+        {user && !loading && !isActivated && (
+          <section className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-5">
               <div>
-                <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-                  Account Activation · {riskDisclosure.version}
+                <span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
+                  Step 2 of 2 · Complete Your Profile
                 </span>
-                <h2 className="mt-3 text-xl font-bold text-slate-900">
-                  Review Risk Disclosure &amp; Verify Gmail
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Signed in as{" "}
-                  <span className="font-semibold text-slate-900">
-                    {user.email}
-                  </span>
+                <h1 className="mt-3 text-xl font-bold text-slate-900 sm:text-2xl">
+                  Set Up Your Creator &amp; Payout Profile
+                </h1>
+                <p className="mt-1 text-xs text-slate-500">
+                  Complete your profile, link at least one social handle, and
+                  accept the risk disclosure to activate your account.
                 </p>
               </div>
               <Link
@@ -796,90 +998,223 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
               </Link>
             </div>
 
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              {riskDisclosure.sections.map((section) => (
-                <div
-                  key={section.id}
-                  className="rounded-xl border border-slate-200/80 bg-slate-50 p-4 text-xs"
-                >
-                  <p className="font-bold text-slate-900">{section.title}</p>
-                  <p className="mt-1 leading-relaxed text-slate-600">
-                    {section.summary}
-                  </p>
+            <form
+              onSubmit={handleOnboardingSubmit}
+              className="mt-6 space-y-6"
+            >
+              {/* Identity Header */}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 sm:p-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <AvatarPreview
+                    src={onbAvatarUrl || user.avatarUrl}
+                    fallback={onbDisplayName || user.name || user.email}
+                    sizeClass="h-16 w-16 text-lg"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900">
+                        {user.name || "Google Account"}
+                      </p>
+                      <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                        Verified via Google
+                      </span>
+                    </div>
+                    <input
+                      type="email"
+                      readOnly
+                      value={user.email}
+                      className="w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 focus:outline-none"
+                    />
+                  </div>
                 </div>
-              ))}
-            </div>
 
-            <form onSubmit={handleAcceptTerms} className="mt-6 space-y-5">
-              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-slate-700">
-                <label className="flex cursor-pointer items-start gap-2.5">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={acknowledgePlatformRisk}
-                    onChange={(e) =>
-                      setAcknowledgePlatformRisk(e.target.checked)
-                    }
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                  />
-                  <span>{riskDisclosure.checkboxes.acknowledgeRiskLabel}</span>
-                </label>
-
-                <label className="flex cursor-pointer items-start gap-2.5">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={acknowledgeTokenRules}
-                    onChange={(e) => setAcknowledgeTokenRules(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                  />
-                  <span>{riskDisclosure.checkboxes.acceptTermsLabel}</span>
-                </label>
-              </div>
-
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-slate-700">
-                    Gmail 6-Digit Activation OTP
+                <div className="mt-4">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Profile Photo URL (optional, defaults to Google photo)
                   </label>
-                  <button
-                    type="button"
-                    disabled={
-                      registerOtpCooldown > 0 || submitting === "otp:REGISTER"
-                    }
-                    onClick={() => handleSendOtp("REGISTER")}
-                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {submitting === "otp:REGISTER"
-                      ? "Sending..."
-                      : registerOtpCooldown > 0
-                        ? `Resend in ${registerOtpCooldown}s`
-                        : "Send OTP to Gmail"}
-                  </button>
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={onbAvatarUrl}
+                    onChange={(e) => setOnbAvatarUrl(e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
                 </div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  minLength={6}
-                  maxLength={6}
-                  pattern="\d{6}"
-                  placeholder="Enter 6-digit OTP"
-                  value={registerOtpCode}
-                  onChange={(e) => setRegisterOtpCode(e.target.value)}
-                  className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                />
               </div>
 
-              <button
-                type="submit"
-                disabled={submitting === "accept-terms"}
-                className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50"
-              >
-                {submitting === "accept-terms"
-                  ? "Verifying OTP & Activating..."
-                  : `Accept & Activate Account${config.signupBonusTokens > 0 ? ` (+${config.signupBonusTokens} bonus tokens)` : ""}`}
-              </button>
+              {/* Account & Payout Section */}
+              <div className="space-y-4">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Account &amp; bKash Payout Details
+                </h2>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Display Name (shown on marketplace)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={40}
+                    placeholder="e.g. Sakeb Rahman"
+                    value={onbDisplayName}
+                    onChange={(e) => setOnbDisplayName(e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Phone Number (BD Mobile)
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="01712345678"
+                      value={onbPhone}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setOnbPhone(val);
+                        if (sameAsPhone) {
+                          setOnbBkash(val);
+                        }
+                      }}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        bKash Account Number
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-indigo-600">
+                        <input
+                          type="checkbox"
+                          checked={sameAsPhone}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSameAsPhone(checked);
+                            if (checked) {
+                              setOnbBkash(onbPhone);
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600"
+                        />
+                        Same as phone number
+                      </label>
+                    </div>
+                    <input
+                      type="tel"
+                      required
+                      readOnly={sameAsPhone}
+                      placeholder="01712345678"
+                      value={sameAsPhone ? onbPhone : onbBkash}
+                      onChange={(e) => setOnbBkash(e.target.value)}
+                      className={`mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                        sameAsPhone ? "bg-slate-100 text-slate-600" : "bg-white"
+                      }`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Social Handles Grid (2 columns) */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Social Handles
+                  </h2>
+                  <span className="text-xs font-medium text-slate-500">
+                    At least 1 handle required for task verification
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {SOCIAL_PLATFORMS.map((platform) => (
+                    <div key={platform.key}>
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        <span className="inline-flex h-5 w-6 items-center justify-center rounded bg-slate-100 text-[10px] font-bold text-slate-700">
+                          {platform.tag}
+                        </span>
+                        {platform.label}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        placeholder={platform.placeholder}
+                        value={onbHandles[platform.key] ?? ""}
+                        onChange={(e) =>
+                          setOnbHandles((prev) => ({
+                            ...prev,
+                            [platform.key]: e.target.value,
+                          }))
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Risk Disclosure & Activation */}
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {riskDisclosure.sections.map((section) => (
+                    <div
+                      key={section.id}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs"
+                    >
+                      <p className="font-bold text-slate-900">
+                        {section.title}
+                      </p>
+                      <p className="mt-1 leading-relaxed text-slate-600">
+                        {section.summary}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-slate-700">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={acknowledgePlatformRisk}
+                      onChange={(e) =>
+                        setAcknowledgePlatformRisk(e.target.checked)
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                    />
+                    <span>{riskDisclosure.checkboxes.acknowledgeRiskLabel}</span>
+                  </label>
+
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={acknowledgeTokenRules}
+                      onChange={(e) =>
+                        setAcknowledgeTokenRules(e.target.checked)
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                    />
+                    <span>{riskDisclosure.checkboxes.acceptTermsLabel}</span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting === "onboarding"}
+                  className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 disabled:opacity-50"
+                >
+                  {submitting === "onboarding"
+                    ? "Saving Profile & Activating..."
+                    : `Save Profile & Activate Account${config.signupBonusTokens > 0 ? ` (+${config.signupBonusTokens} bonus tokens)` : ""}`}
+                </button>
+              </div>
             </form>
           </section>
         )}
@@ -1053,9 +1388,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                               <div className="space-y-3">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setOpenClaimId(isDrawerOpen ? null : c.id)
-                                  }
+                                  onClick={() => handleToggleClaimDrawer(c.id)}
                                   className={`w-full rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
                                     isDrawerOpen
                                       ? "border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -1640,9 +1973,15 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                           <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
                             <tr>
                               <th className="py-3 pr-4 font-semibold">TrxID</th>
-                              <th className="py-3 pr-4 font-semibold">Sender</th>
-                              <th className="py-3 pr-4 font-semibold">Amount</th>
-                              <th className="py-3 pr-4 font-semibold">Tokens</th>
+                              <th className="py-3 pr-4 font-semibold">
+                                Sender
+                              </th>
+                              <th className="py-3 pr-4 font-semibold">
+                                Amount
+                              </th>
+                              <th className="py-3 pr-4 font-semibold">
+                                Tokens
+                              </th>
                               <th className="py-3 font-semibold">Status</th>
                             </tr>
                           </thead>
@@ -1743,6 +2082,132 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </div>
         )}
       </main>
+
+      {/* Profile Settings Modal */}
+      {profileModalOpen && user && isActivated && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit profile settings"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
+        >
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl sm:p-8">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <div className="flex items-center gap-3">
+                <AvatarPreview
+                  src={editAvatarUrl || user.avatarUrl}
+                  fallback={editDisplayName || user.email}
+                  sizeClass="h-10 w-10 text-sm"
+                />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Profile Settings
+                  </h2>
+                  <p className="text-xs text-slate-500">{user.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateProfile} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Display Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={40}
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Avatar Image URL (https://)
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  value={editAvatarUrl}
+                  onChange={(e) => setEditAvatarUrl(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  bKash Account Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  placeholder="01712345678"
+                  value={editBkash}
+                  onChange={(e) => setEditBkash(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold text-slate-700">
+                  Social Handles
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {SOCIAL_PLATFORMS.map((platform) => (
+                    <div key={platform.key}>
+                      <label className="block text-[11px] font-medium text-slate-600">
+                        {platform.label}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        placeholder={platform.placeholder}
+                        value={editHandles[platform.key] ?? ""}
+                        onChange={(e) =>
+                          setEditHandles((prev) => ({
+                            ...prev,
+                            [platform.key]: e.target.value,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(false)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting === "profile-update"}
+                  className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {submitting === "profile-update"
+                    ? "Saving..."
+                    : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

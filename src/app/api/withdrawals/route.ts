@@ -69,11 +69,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!user.hasAcceptedLatestTerms) {
+    if (!user.profileCompleted || !user.hasAcceptedLatestTerms) {
       return NextResponse.json(
         {
           error:
-            "You must accept the latest Terms & Risk Disclosure before requesting withdrawals",
+            "You must complete your profile and accept the latest Terms & Risk Disclosure before requesting withdrawals",
         },
         { status: 403 }
       );

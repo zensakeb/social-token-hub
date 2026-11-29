@@ -30,6 +30,79 @@ export const httpUrlSchema = z
     "URL must use http:// or https://"
   );
 
+export const optionalHttpsUrlSchema = z
+  .string()
+  .trim()
+  .optional()
+  .transform((val) => (val === "" ? undefined : val))
+  .refine(
+    (val) =>
+      val === undefined ||
+      (val.startsWith("https://") && z.string().url().safeParse(val).success),
+    "Avatar URL must be a valid https:// URL"
+  );
+
+const socialHandleFieldSchema = z
+  .string()
+  .trim()
+  .max(120, "Social handle must be at most 120 characters")
+  .optional()
+  .transform((val) => (val === "" ? undefined : val));
+
+export const socialHandlesSchema = z
+  .object({
+    instagram: socialHandleFieldSchema,
+    facebook: socialHandleFieldSchema,
+    x: socialHandleFieldSchema,
+    youtube: socialHandleFieldSchema,
+    tiktok: socialHandleFieldSchema,
+  })
+  .refine(
+    (handles) => Object.values(handles).some((val) => Boolean(val)),
+    "Please provide at least one social media handle"
+  );
+
+export const profileOnboardingSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(2, "Display name must be at least 2 characters")
+    .max(40, "Display name must be at most 40 characters"),
+  avatarUrl: optionalHttpsUrlSchema,
+  phone: bdPhoneSchema,
+  bkashNumber: bdPhoneSchema,
+  socialHandles: socialHandlesSchema,
+  termsVersion: z
+    .string()
+    .refine(
+      isCurrentTermsVersion,
+      "Please review and accept the latest terms version"
+    ),
+  acknowledgePlatformRisk: z
+    .boolean()
+    .refine(
+      (val) => val === true,
+      "You must acknowledge the Platform Risk Disclosure"
+    ),
+  acknowledgeTokenRules: z
+    .boolean()
+    .refine(
+      (val) => val === true,
+      "You must agree to the Platform Terms & Token Rules"
+    ),
+});
+
+export const profileUpdateSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(2, "Display name must be at least 2 characters")
+    .max(40, "Display name must be at most 40 characters"),
+  avatarUrl: optionalHttpsUrlSchema,
+  bkashNumber: bdPhoneSchema,
+  socialHandles: socialHandlesSchema,
+});
+
 export const otpCodeSchema = z
   .string()
   .trim()

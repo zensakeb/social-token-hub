@@ -9,7 +9,24 @@ export async function GET() {
 
   return NextResponse.json(
     {
-      user,
+      user: user
+        ? {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            displayName: user.displayName,
+            avatarUrl: user.avatarUrl,
+            phone: user.phone,
+            bkashNumber: user.bkashNumber,
+            socialHandles: user.socialHandles,
+            role: user.role,
+            availableTokens: user.availableTokens,
+            profileCompleted: user.profileCompleted,
+            hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
+            isSuspended: user.isSuspended,
+            createdAt: user.createdAt,
+          }
+        : null,
       config: {
         tokenToBdtRate: env.TOKEN_TO_BDT_RATE,
         platformFeePercent: env.PLATFORM_FEE_PERCENT,

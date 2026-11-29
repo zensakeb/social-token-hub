@@ -19,6 +19,7 @@ interface GoogleUserInfo {
   email?: string;
   email_verified?: boolean;
   name?: string;
+  picture?: string;
 }
 
 function timingSafeEqualString(a: string, b: string): boolean {
@@ -100,9 +101,14 @@ export async function GET(request: NextRequest) {
 
     const normalizedEmail = profile.email.trim().toLowerCase();
     const googleSub = profile.sub;
-    const displayName =
+    const googleName =
       typeof profile.name === "string" && profile.name.trim()
         ? profile.name.trim()
+        : null;
+    const googlePicture =
+      typeof profile.picture === "string" &&
+      profile.picture.trim().startsWith("https://")
+        ? profile.picture.trim()
         : null;
 
     let user = await prisma.user.findFirst({
@@ -115,17 +121,25 @@ export async function GET(request: NextRequest) {
       if (user.isSuspended) {
         return NextResponse.redirect(`${appUrl}/?authError=account_suspended`);
       }
+      const nextName = googleName ?? user.name;
+      const nextDisplayName = user.displayName ?? googleName;
+      const nextAvatarUrl = googlePicture ?? user.avatarUrl;
+
       if (
         user.googleSub !== googleSub ||
         user.email !== normalizedEmail ||
-        (displayName && user.name !== displayName)
+        user.name !== nextName ||
+        user.displayName !== nextDisplayName ||
+        user.avatarUrl !== nextAvatarUrl
       ) {
         user = await prisma.user.update({
           where: { id: user.id },
           data: {
             googleSub,
             email: normalizedEmail,
-            name: displayName ?? user.name,
+            name: nextName,
+            displayName: nextDisplayName,
+            avatarUrl: nextAvatarUrl,
           },
         });
       }
@@ -134,9 +148,12 @@ export async function GET(request: NextRequest) {
         data: {
           email: normalizedEmail,
           googleSub,
-          name: displayName,
+          name: googleName,
+          displayName: googleName,
+          avatarUrl: googlePicture,
           role: "USER",
           availableTokens: 0,
+          profileCompleted: false,
           hasAcceptedLatestTerms: false,
         },
       });
@@ -147,6 +164,7 @@ export async function GET(request: NextRequest) {
       role: user.role,
       email: user.email,
       hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
+      profileCompleted: user.profileCompleted,
     });
     await setSessionCookie(sessionToken);
 

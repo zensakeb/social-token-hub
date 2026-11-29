@@ -89,11 +89,11 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    if (!user.hasAcceptedLatestTerms) {
+    if (!user.profileCompleted || !user.hasAcceptedLatestTerms) {
       return NextResponse.json(
         {
           error:
-            "You must accept the latest Terms & Risk Disclosure before creating campaigns",
+            "You must complete your profile and accept the latest Terms & Risk Disclosure before creating campaigns",
         },
         { status: 403 }
       );

@@ -69,6 +69,7 @@ export async function POST(request: NextRequest) {
       role: user.role,
       email: user.email,
       hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
+      profileCompleted: user.profileCompleted,
     });
     await setSessionCookie(token);
 
@@ -78,9 +79,14 @@ export async function POST(request: NextRequest) {
           id: user.id,
           email: user.email,
           name: user.name,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
           phone: user.phone,
+          bkashNumber: user.bkashNumber,
+          socialHandles: user.socialHandles,
           role: user.role,
           availableTokens: user.availableTokens,
+          profileCompleted: user.profileCompleted,
           hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
           isSuspended: user.isSuspended,
           createdAt: user.createdAt,

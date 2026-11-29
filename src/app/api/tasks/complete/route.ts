@@ -65,7 +65,11 @@ export async function POST(request: NextRequest) {
       async (tx) => {
         const worker = await tx.user.findUnique({
           where: { id: session.userId },
-          select: { isSuspended: true, hasAcceptedLatestTerms: true },
+          select: {
+            isSuspended: true,
+            hasAcceptedLatestTerms: true,
+            profileCompleted: true,
+          },
         });
         if (!worker) {
           throw new TaskClaimRuleError("Account not found", 401);
@@ -76,9 +80,9 @@ export async function POST(request: NextRequest) {
             403
           );
         }
-        if (!worker.hasAcceptedLatestTerms) {
+        if (!worker.profileCompleted || !worker.hasAcceptedLatestTerms) {
           throw new TaskClaimRuleError(
-            "You must accept the latest Terms & Risk Disclosure before completing tasks",
+            "You must complete your profile and accept the latest Terms & Risk Disclosure before completing tasks",
             403
           );
         }

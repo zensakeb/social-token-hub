@@ -73,10 +73,15 @@ model User {
   email                  String              @unique
   googleSub              String?             @unique
   name                   String?
+  displayName            String?
+  avatarUrl              String?
   phone                  String?             @unique
+  bkashNumber            String?
+  socialHandles          Json?
   passwordHash           String?
   role                   UserRole            @default(USER)
   availableTokens        Int                 @default(0)
+  profileCompleted       Boolean             @default(false)
   hasAcceptedLatestTerms Boolean             @default(false)
   isSuspended            Boolean             @default(false)
   createdAt              DateTime            @default(now())

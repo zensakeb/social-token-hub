@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
-import type { UserRole } from "@prisma/client";
+import type { Prisma, UserRole } from "@prisma/client";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db";
 
@@ -14,19 +14,42 @@ export interface SessionPayload {
   role: UserRole;
   email: string;
   hasAcceptedLatestTerms: boolean;
+  profileCompleted?: boolean;
 }
 
 export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
   phone: string | null;
+  bkashNumber: string | null;
+  socialHandles: Prisma.JsonValue | null;
   role: UserRole;
   availableTokens: number;
+  profileCompleted: boolean;
   hasAcceptedLatestTerms: boolean;
   isSuspended: boolean;
   createdAt: Date;
 }
+
+const AUTH_USER_SELECT = {
+  id: true,
+  email: true,
+  name: true,
+  displayName: true,
+  avatarUrl: true,
+  phone: true,
+  bkashNumber: true,
+  socialHandles: true,
+  role: true,
+  availableTokens: true,
+  profileCompleted: true,
+  hasAcceptedLatestTerms: true,
+  isSuspended: true,
+  createdAt: true,
+} satisfies Prisma.UserSelect;
 
 function getJwtSecretBytes(): Uint8Array {
   return new TextEncoder().encode(getEnv().JWT_SECRET);
@@ -58,6 +81,7 @@ export async function signSessionToken(
     role: payload.role,
     email: payload.email,
     hasAcceptedLatestTerms: payload.hasAcceptedLatestTerms,
+    profileCompleted: Boolean(payload.profileCompleted),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.userId)
@@ -89,6 +113,10 @@ export async function verifySessionToken(
       role: payload.role as UserRole,
       email: payload.email,
       hasAcceptedLatestTerms: payload.hasAcceptedLatestTerms,
+      profileCompleted:
+        typeof payload.profileCompleted === "boolean"
+          ? payload.profileCompleted
+          : false,
     };
   } catch {
     return null;
@@ -128,17 +156,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
 
   return prisma.user.findUnique({
     where: { id: session.userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      phone: true,
-      role: true,
-      availableTokens: true,
-      hasAcceptedLatestTerms: true,
-      isSuspended: true,
-      createdAt: true,
-    },
+    select: AUTH_USER_SELECT,
   });
 }
 
@@ -153,17 +171,7 @@ export async function requireAdminUser(): Promise<
 
   const user = await prisma.user.findUnique({
     where: { id: session.userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      phone: true,
-      role: true,
-      availableTokens: true,
-      hasAcceptedLatestTerms: true,
-      isSuspended: true,
-      createdAt: true,
-    },
+    select: AUTH_USER_SELECT,
   });
 
   if (!user || user.role !== "ADMIN") {
