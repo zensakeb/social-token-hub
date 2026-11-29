@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-social_token}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-social_token_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-social_token_hub}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-social_token} -d ${POSTGRES_DB:-social_token_hub}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-social_token}:${POSTGRES_PASSWORD:-social_token_dev_pass}@db:5432/${POSTGRES_DB:-social_token_hub}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-secure-32-char-secret-in-prod}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TOKEN_TO_BDT_RATE: ${TOKEN_TO_BDT_RATE:-0.1}
+      PLATFORM_FEE_PERCENT: ${PLATFORM_FEE_PERCENT:-15}
+      SIGNUP_BONUS_TOKENS: ${SIGNUP_BONUS_TOKENS:-500}
+
+volumes:
+  postgres_data:

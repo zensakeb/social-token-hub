@@ -1,0 +1,182 @@
+import { NextRequest, NextResponse, connection } from "next/server";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { getCurrentUser, getSession } from "@/lib/auth";
+import { getEnv } from "@/lib/env";
+import {
+  InsufficientBalanceError,
+  executeLedgerEntry,
+} from "@/lib/ledger";
+import { createCampaignSchema } from "@/lib/validation";
+
+function maskPhone(phone: string): string {
+  if (phone.length < 7) return "***";
+  return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+}
+
+export async function GET() {
+  await connection();
+  try {
+    const env = getEnv();
+    const session = await getSession();
+
+    const campaigns = await prisma.campaign.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      include: {
+        buyer: {
+          select: { phone: true },
+        },
+      },
+    });
+
+    return NextResponse.json(
+      {
+        campaigns: campaigns.map((c) => ({
+          id: c.id,
+          actionType: c.actionType,
+          targetUrl: c.targetUrl,
+          rewardTokens: c.rewardTokens,
+          feeTokens: c.feeTokens,
+          totalTasks: c.totalTasks,
+          completedTasks: c.completedTasks,
+          lockedTokens: c.lockedTokens,
+          status: c.status,
+          createdAt: c.createdAt,
+          buyerPhoneMasked: maskPhone(c.buyer.phone),
+          isOwner: session?.userId === c.buyerId,
+        })),
+        config: {
+          platformFeePercent: env.PLATFORM_FEE_PERCENT,
+          tokenToBdtRate: env.TOKEN_TO_BDT_RATE,
+        },
+      },
+      { status: 200 }
+    );
+  } catch (error) {
+    console.error("List campaigns error:", error);
+    return NextResponse.json(
+      { error: "Failed to load campaigns" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const parsed = createCampaignSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Validation failed",
+          details: parsed.error.issues.map((i) => ({
+            field: i.path.join("."),
+            message: i.message,
+          })),
+        },
+        { status: 400 }
+      );
+    }
+
+    const { actionType, targetUrl, rewardTokens, totalTasks } = parsed.data;
+    const rawKey =
+      parsed.data.idempotencyKey ??
+      request.headers.get("idempotency-key")?.trim() ??
+      crypto.randomUUID();
+    const scopedIdempotencyKey = `campaign-lock:${user.id}:${rawKey}`;
+
+    const env = getEnv();
+    const basePool = rewardTokens * totalTasks;
+    const feeTokens = Math.ceil((basePool * env.PLATFORM_FEE_PERCENT) / 100);
+    const lockedTokens = basePool + feeTokens;
+
+    const txResult = await prisma.$transaction(
+      async (tx) => {
+        const existingLedger = await tx.ledgerEntry.findUnique({
+          where: { idempotencyKey: scopedIdempotencyKey },
+        });
+
+        if (existingLedger?.referenceId) {
+          const existingCampaign = await tx.campaign.findUnique({
+            where: { id: existingLedger.referenceId },
+          });
+          if (existingCampaign) {
+            return {
+              campaign: existingCampaign,
+              availableTokens: existingLedger.balanceAfter,
+              deduplicated: true,
+            };
+          }
+        }
+
+        const campaignId = crypto.randomUUID();
+        const ledger = await executeLedgerEntry(tx, {
+          userId: user.id,
+          type: "CAMPAIGN_LOCK",
+          amountTokens: -lockedTokens,
+          idempotencyKey: scopedIdempotencyKey,
+          referenceType: "CAMPAIGN",
+          referenceId: campaignId,
+          metadata: {
+            actionType,
+            targetUrl,
+            rewardTokens,
+            feeTokens,
+            totalTasks,
+          },
+        });
+
+        const campaign = await tx.campaign.create({
+          data: {
+            id: campaignId,
+            buyerId: user.id,
+            actionType,
+            targetUrl,
+            rewardTokens,
+            feeTokens,
+            totalTasks,
+            completedTasks: 0,
+            lockedTokens,
+            status: "ACTIVE",
+          },
+        });
+
+        return {
+          campaign,
+          availableTokens: ledger.availableTokens,
+          deduplicated: false,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }
+    );
+
+    return NextResponse.json(txResult, {
+      status: txResult.deduplicated ? 200 : 201,
+    });
+  } catch (error) {
+    if (error instanceof InsufficientBalanceError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          availableTokens: error.available,
+          requiredTokens: error.required,
+        },
+        { status: 400 }
+      );
+    }
+    console.error("Create campaign error:", error);
+    return NextResponse.json(
+      { error: "Failed to create campaign" },
+      { status: 500 }
+    );
+  }
+}
