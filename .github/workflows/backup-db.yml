@@ -1,0 +1,74 @@
+name: Nightly Encrypted PostgreSQL Backup
+
+on:
+  schedule:
+    # 02:00 AM Bangladesh Standard Time (UTC+6) = 20:00 UTC
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+jobs:
+  backup:
+    name: Dump and Encrypt Neon Database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Install postgresql-client-17 and gnupg
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          pg_dump --version
+
+      - name: Dump, encrypt (AES-256), and shred plaintext dump
+        id: backup
+        env:
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${NEON_DIRECT_URL}" ]; then
+            echo "::error::NEON_DIRECT_URL secret is not configured."
+            exit 1
+          fi
+
+          if [ -z "${BACKUP_ENCRYPTION_PASSPHRASE}" ]; then
+            echo "::error::BACKUP_ENCRYPTION_PASSPHRASE secret is not configured."
+            exit 1
+          fi
+
+          TIMESTAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
+          DUMP_FILE="neon_backup_${TIMESTAMP}.dump"
+          ENC_FILE="${DUMP_FILE}.gpg"
+
+          cleanup() {
+            if [ -f "${DUMP_FILE}" ]; then
+              shred -u "${DUMP_FILE}"
+            fi
+          }
+          trap cleanup EXIT
+
+          pg_dump "$NEON_DIRECT_URL" --format=custom --no-owner --no-acl -f "${DUMP_FILE}"
+
+          gpg --batch --yes \
+            --passphrase "$BACKUP_ENCRYPTION_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 \
+            -o "${ENC_FILE}" "${DUMP_FILE}"
+
+          shred -u "${DUMP_FILE}"
+          echo "artifact_file=${ENC_FILE}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-backup-${{ steps.backup.outputs.timestamp }}
+          path: ${{ steps.backup.outputs.artifact_file }}
+          retention-days: 30
+          if-no-files-found: error
