@@ -106,6 +106,29 @@ export const optionalHttpsUrlSchema = z
     "Must be a valid https:// URL"
   );
 
+const MAX_DATA_IMAGE_LENGTH = 350 * 1024;
+const DATA_IMAGE_REGEX =
+  /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export const optionalCampaignPreviewImageSchema = z
+  .string()
+  .trim()
+  .optional()
+  .transform((val) => (val === "" ? undefined : val))
+  .refine((val) => {
+    if (val === undefined) return true;
+    if (val.startsWith("data:image/")) {
+      return (
+        val.length <= MAX_DATA_IMAGE_LENGTH && DATA_IMAGE_REGEX.test(val)
+      );
+    }
+    return (
+      val.length <= 1500 &&
+      val.startsWith("https://") &&
+      z.string().url().safeParse(val).success
+    );
+  }, "Preview image must be a valid https:// URL or compressed PNG/JPEG/WEBP data image under 350KB");
+
 const socialHandleFieldSchema = z
   .string()
   .trim()
@@ -210,7 +233,7 @@ const rawCreateCampaignSchema = z.object({
     .trim()
     .min(10, "Task instructions must be at least 10 characters")
     .max(300, "Task instructions must be at most 300 characters"),
-  previewImageUrl: optionalHttpsUrlSchema,
+  previewImageUrl: optionalCampaignPreviewImageSchema,
   previewTitle: z
     .string()
     .trim()

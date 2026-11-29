@@ -270,119 +270,234 @@ function ActionIcon({
   }
 }
 
-function getDisplayDomain(rawUrl: string): string {
+const PLATFORM_BLUR_GRADIENTS: Record<string, string> = {
+  FACEBOOK: "from-blue-600/35 via-indigo-400/25 to-sky-300/35",
+  INSTAGRAM: "from-fuchsia-500/35 via-rose-400/25 to-amber-300/35",
+  X: "from-slate-800/30 via-slate-500/25 to-indigo-400/25",
+  YOUTUBE: "from-rose-600/35 via-red-400/25 to-slate-300/35",
+  TIKTOK: "from-cyan-500/35 via-slate-700/25 to-fuchsia-500/35",
+  OTHER: "from-indigo-500/35 via-emerald-400/25 to-sky-300/35",
+  SOCIAL: "from-indigo-500/35 via-emerald-400/25 to-sky-300/35",
+};
+
+function maskHandleForPrivacy(handle: string): string {
+  const trimmed = handle.trim();
+  if (!trimmed) return "@cr****or";
+  if (/^https?:\/\//i.test(trimmed)) return "@cr****or";
+  const hasAt = trimmed.startsWith("@");
+  const core = hasAt ? trimmed.slice(1) : trimmed;
+  if (core.includes("****")) return trimmed;
+  let maskedCore: string;
+  if (core.length <= 2) {
+    maskedCore = `${core.slice(0, 1)}${"*".repeat(Math.max(2, core.length))}`;
+  } else if (core.length <= 4) {
+    maskedCore = `${core.slice(0, 1)}****${core.slice(-1)}`;
+  } else {
+    maskedCore = `${core.slice(0, 2)}****${core.slice(-2)}`;
+  }
+  return hasAt ? `@${maskedCore}` : maskedCore;
+}
+
+function sanitizePreviewTitleForDisplay(
+  title: string | null | undefined
+): string | null {
+  if (!title) return null;
+  const cleaned = title.replace(/https?:\/\/\S+/gi, "").trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function isValidPreviewImageSrc(src: string | null | undefined): string | null {
+  if (!src) return null;
+  const trimmed = src.trim();
+  if (
+    trimmed.startsWith("https://") ||
+    /^data:image\/(jpeg|png|webp);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+async function compressScreenshotToDataUrl(file: File): Promise<string> {
+  const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error("Please select a PNG, JPEG, or WEBP image.");
+  }
+  if (file.size > 1.5 * 1024 * 1024) {
+    throw new Error("Screenshot must be 1.5MB or smaller.");
+  }
+
+  const objectUrl = URL.createObjectURL(file);
   try {
-    return new URL(rawUrl).hostname.replace(/^www\./i, "");
-  } catch {
-    return "social post";
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode image file."));
+      el.src = objectUrl;
+    });
+
+    const maxWidth = 800;
+    const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+    const targetWidth = Math.max(1, Math.round(img.width * scale));
+    const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas image compression is unavailable.");
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    const maxDataLen = 350 * 1024;
+    let dataUrl = canvas.toDataURL("image/jpeg", 0.75);
+    if (dataUrl.length > maxDataLen) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+    }
+    if (dataUrl.length > maxDataLen) {
+      throw new Error(
+        "Compressed screenshot still exceeds 350KB. Please choose a smaller image."
+      );
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
 }
 
+function LockPrivacyIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </svg>
+  );
+}
+
 function SocialPostMediaPreview({
-  targetUrl,
   platform,
   previewImageUrl,
   previewTitle,
   isImageBroken,
   onImageError,
+  isPeeked = false,
+  onTogglePeek,
 }: {
-  targetUrl: string;
   platform: string;
   previewImageUrl: string | null | undefined;
   previewTitle: string | null | undefined;
   isImageBroken?: boolean;
   onImageError?: () => void;
+  isPeeked?: boolean;
+  onTogglePeek?: () => void;
 }) {
-  const safeImage =
-    previewImageUrl &&
-    previewImageUrl.trim().startsWith("https://") &&
-    !isImageBroken
-      ? previewImageUrl.trim()
-      : null;
+  const safeImage = !isImageBroken
+    ? isValidPreviewImageSrc(previewImageUrl)
+    : null;
   const platformLabel = PLATFORM_LABELS[platform] ?? "Social";
-  const domain = targetUrl ? getDisplayDomain(targetUrl) : "https://...";
-  const hasClickableUrl = targetUrl.trim().startsWith("https://");
-
-  if (safeImage) {
-    const mediaBody = (
-      <div className="group overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100">
-        <div className="aspect-video max-h-64 w-full overflow-hidden bg-slate-100">
-          <Image
-            src={safeImage}
-            alt={previewTitle || `${platformLabel} post preview`}
-            width={800}
-            height={450}
-            unoptimized
-            referrerPolicy="no-referrer"
-            onError={onImageError}
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
-          />
-        </div>
-        {(previewTitle || domain) && (
-          <div className="flex items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/90 px-3.5 py-2 text-xs">
-            <span className="truncate font-medium text-slate-700">
-              {previewTitle || domain}
-            </span>
-            <span className="shrink-0 font-semibold text-indigo-600">
-              Open ↗
-            </span>
-          </div>
-        )}
-      </div>
-    );
-
-    if (!hasClickableUrl) {
-      return mediaBody;
-    }
-
-    return (
-      <a
-        href={targetUrl.trim()}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="block focus:outline-none focus:ring-2 focus:ring-indigo-500/30 rounded-xl"
-      >
-        {mediaBody}
-      </a>
-    );
-  }
-
-  const fallbackBanner = (
-    <div className="group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-gradient-to-r from-slate-50 to-slate-100/80 p-3.5 transition hover:border-indigo-200 hover:from-indigo-50/40 hover:to-slate-50">
-      <div className="flex min-w-0 items-center gap-3">
-        <span
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-xs ${
-            PLATFORM_AVATAR_STYLES[platform] ?? PLATFORM_AVATAR_STYLES.SOCIAL
-          }`}
-        >
-          {platformLabel.slice(0, 2).toUpperCase()}
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-slate-900">
-            {previewTitle || `${platformLabel} Post Preview`}
-          </p>
-          <p className="truncate text-[11px] text-slate-500">{domain}</p>
-        </div>
-      </div>
-      <span className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 shadow-2xs transition group-hover:bg-indigo-50">
-        View Original Post ↗
-      </span>
-    </div>
-  );
-
-  if (!hasClickableUrl) {
-    return fallbackBanner;
-  }
+  const gradientClass =
+    PLATFORM_BLUR_GRADIENTS[platform] ?? PLATFORM_BLUR_GRADIENTS.SOCIAL;
+  const cleanTitle = sanitizePreviewTitleForDisplay(previewTitle);
 
   return (
-    <a
-      href={targetUrl.trim()}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="block rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-    >
-      {fallbackBanner}
-    </a>
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+      {safeImage ? (
+        <Image
+          src={safeImage}
+          alt={cleanTitle || `${platformLabel} post preview`}
+          width={800}
+          height={450}
+          unoptimized
+          referrerPolicy="no-referrer"
+          onError={onImageError}
+          className={`h-full w-full object-cover transition duration-300 ${
+            isPeeked ? "blur-none scale-100 brightness-100" : "blur-md scale-105 brightness-95"
+          }`}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className={`relative flex h-full w-full items-center justify-center bg-gradient-to-br ${gradientClass} p-4`}
+        >
+          {/* Abstract blurred photo backdrop shapes */}
+          <div className="pointer-events-none absolute -left-8 -top-8 h-32 w-32 rounded-full bg-white/40 blur-xl" />
+          <div className="pointer-events-none absolute -bottom-10 -right-8 h-36 w-36 rounded-full bg-slate-900/15 blur-xl" />
+
+          {/* Blurred mock social-post skeleton */}
+          <div className="pointer-events-none w-full max-w-[88%] select-none rounded-xl border border-white/60 bg-white/75 p-3.5 shadow-xs blur-[5px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="h-7 w-7 rounded-full bg-slate-400/70" />
+                <div className="space-y-1">
+                  <div className="h-2.5 w-24 rounded-full bg-slate-500/70" />
+                  <div className="h-2 w-14 rounded-full bg-slate-400/60" />
+                </div>
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500/70">
+                {platformLabel}
+              </span>
+            </div>
+
+            <div className="mt-3 h-16 w-full rounded-lg bg-gradient-to-tr from-slate-300/80 via-slate-200/80 to-white/70" />
+
+            <div className="mt-2.5 space-y-1.5">
+              <div className="h-2 w-4/5 rounded-full bg-slate-400/65" />
+              <div className="h-2 w-3/5 rounded-full bg-slate-400/50" />
+            </div>
+          </div>
+
+          <span className="pointer-events-none absolute bottom-2.5 right-3 text-[10px] font-bold uppercase tracking-widest text-slate-700/40">
+            {platformLabel}
+          </span>
+        </div>
+      )}
+
+      {/* Privacy Overlay Pill */}
+      {!isPeeked ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-3">
+          <div className="pointer-events-auto inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-slate-200/80 bg-white/85 px-3.5 py-2 text-[11px] font-semibold text-slate-800 shadow-xs backdrop-blur-md">
+            <LockPrivacyIcon className="h-3.5 w-3.5 shrink-0 text-slate-700" />
+            <span>Blurred for privacy • Click Open Post to view</span>
+            {safeImage && onTogglePeek && (
+              <button
+                type="button"
+                onClick={onTogglePeek}
+                className="rounded-full bg-slate-900/10 px-2 py-0.5 text-[10px] font-bold text-slate-800 transition hover:bg-slate-900/20"
+              >
+                Peek
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        safeImage &&
+        onTogglePeek && (
+          <div className="absolute right-2.5 top-2.5">
+            <button
+              type="button"
+              onClick={onTogglePeek}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-1 text-[10px] font-semibold text-slate-800 shadow-xs backdrop-blur-md transition hover:bg-white"
+            >
+              <LockPrivacyIcon className="h-3 w-3" />
+              Blur
+            </button>
+          </div>
+        )
+      )}
+    </div>
   );
 }
 
@@ -518,11 +633,13 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [previewTitle, setPreviewTitle] = useState("");
   const [manualPreviewImage, setManualPreviewImage] = useState(false);
   const [previewFetching, setPreviewFetching] = useState(false);
+  const [compressingScreenshot, setCompressingScreenshot] = useState(false);
   const [rewardTokens, setRewardTokens] = useState(10);
   const [totalTasks, setTotalTasks] = useState(10);
   const [failedPreviewUrls, setFailedPreviewUrls] = useState<
     Record<string, boolean>
   >({});
+  const [peekedCards, setPeekedCards] = useState<Record<string, boolean>>({});
 
   // Deposit form state
   const [senderBkash, setSenderBkash] = useState("");
@@ -938,6 +1055,27 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       });
     } finally {
       setSubmitting(null);
+    }
+  }
+
+  async function handleScreenshotSelect(file: File | null) {
+    if (!file) return;
+    setBanner(null);
+    setCompressingScreenshot(true);
+    try {
+      const compressedDataUrl = await compressScreenshotToDataUrl(file);
+      setPreviewImageUrl(compressedDataUrl);
+      setManualPreviewImage(true);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not process screenshot file.",
+      });
+    } finally {
+      setCompressingScreenshot(false);
     }
   }
 
@@ -1697,10 +1835,14 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         socialHandle: "",
                         proofUrl: "",
                       };
-                      const displayHandle =
-                        c.creatorHandle || c.buyerPhoneMasked || "Creator";
+                      const maskedHandle = c.creatorHandle
+                        ? maskHandleForPrivacy(c.creatorHandle)
+                        : c.buyerPhoneMasked || "@cr****or";
+                      const cleanTitle = sanitizePreviewTitleForDisplay(
+                        c.previewTitle
+                      );
                       const avatarInitial =
-                        displayHandle
+                        maskedHandle
                           .replace(/^@/, "")
                           .trim()
                           .slice(0, 1)
@@ -1729,7 +1871,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="truncate text-sm font-bold text-slate-900">
-                                      {displayHandle}
+                                      {maskedHandle}
                                     </span>
                                     <span
                                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
@@ -1763,9 +1905,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
                             {/* Post Body & Task Instructions */}
                             <div className="space-y-2.5">
-                              {c.previewTitle && (
+                              {cleanTitle && (
                                 <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900">
-                                  {c.previewTitle}
+                                  {cleanTitle}
                                 </p>
                               )}
                               {c.description && (
@@ -1778,12 +1920,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                               )}
                             </div>
 
-                            {/* Post Media Preview */}
+                            {/* Blurred Post Media Preview */}
                             <SocialPostMediaPreview
-                              targetUrl={c.targetUrl}
                               platform={platformKey}
                               previewImageUrl={c.previewImageUrl}
-                              previewTitle={c.previewTitle}
+                              previewTitle={cleanTitle}
                               isImageBroken={Boolean(
                                 c.previewImageUrl &&
                                   failedPreviewUrls[c.previewImageUrl]
@@ -1796,6 +1937,13 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                   [failedUrl]: true,
                                 }));
                               }}
+                              isPeeked={Boolean(peekedCards[c.id])}
+                              onTogglePeek={() =>
+                                setPeekedCards((prev) => ({
+                                  ...prev,
+                                  [c.id]: !prev[c.id],
+                                }))
+                              }
                             />
                           </div>
 
@@ -2049,10 +2197,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         }}
                         className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                       />
-                      <div className="pt-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="block text-[11px] font-medium text-slate-600">
-                            Post Image / Screenshot URL (Optional)
+                      <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="block text-[11px] font-semibold text-slate-700">
+                            Upload Post Screenshot (Recommended for FB / IG)
                           </label>
                           {previewImageUrl && (
                             <button
@@ -2061,23 +2209,57 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                 setPreviewImageUrl("");
                                 setManualPreviewImage(false);
                               }}
-                              className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                              className="text-[11px] font-semibold text-rose-600 hover:underline"
                             >
-                              Clear
+                              Remove Image
                             </button>
                           )}
                         </div>
-                        <input
-                          type="url"
-                          placeholder="https://... (auto-filled when link preview is available)"
-                          value={previewImageUrl}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPreviewImageUrl(val);
-                            setManualPreviewImage(val.trim().length > 0);
-                          }}
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                        />
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 shadow-2xs transition hover:bg-indigo-50">
+                            <span>
+                              {compressingScreenshot
+                                ? "Compressing..."
+                                : "Choose Screenshot"}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              disabled={compressingScreenshot}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                void handleScreenshotSelect(file);
+                                e.target.value = "";
+                              }}
+                              className="sr-only"
+                            />
+                          </label>
+                          <span className="text-[11px] text-slate-500">
+                            {previewImageUrl.startsWith("data:image/")
+                              ? "✓ Screenshot compressed & attached (blurred on feed)"
+                              : "PNG, JPEG, or WEBP (max 1.5MB, auto-compressed)"}
+                          </span>
+                        </div>
+
+                        {!previewImageUrl.startsWith("data:image/") && (
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600">
+                              Or Paste Post Image URL (Optional)
+                            </label>
+                            <input
+                              type="url"
+                              placeholder="https://... (auto-filled when link preview is available)"
+                              value={previewImageUrl}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPreviewImageUrl(val);
+                                setManualPreviewImage(val.trim().length > 0);
+                              }}
+                              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -2300,11 +2482,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       )}
                     </div>
 
-                    {/* Live Post Card Preview */}
+                    {/* Live Blurred Card Preview */}
                     <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
                       <div className="mb-3 flex items-center justify-between">
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                          Post Card Preview
+                          Live Blurred Card Preview
                         </span>
                         <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
                           +{safeReward} Tokens
@@ -2315,7 +2497,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         const draftPlatform = targetUrl.trim()
                           ? detectPlatformFromUrl(targetUrl)
                           : "SOCIAL";
-                        const draftHandle = creatorHandle.trim() || "@creator";
+                        const draftHandle = maskHandleForPrivacy(
+                          creatorHandle.trim() || "@username"
+                        );
+                        const draftCleanTitle =
+                          sanitizePreviewTitleForDisplay(previewTitle);
                         const draftInitial =
                           draftHandle
                             .replace(/^@/, "")
@@ -2350,9 +2536,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                               </div>
                             </div>
 
-                            {previewTitle && (
+                            {draftCleanTitle && (
                               <p className="line-clamp-2 text-xs font-semibold text-slate-900">
-                                {previewTitle}
+                                {draftCleanTitle}
                               </p>
                             )}
 
@@ -2362,10 +2548,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                             </div>
 
                             <SocialPostMediaPreview
-                              targetUrl={targetUrl}
                               platform={draftPlatform}
                               previewImageUrl={previewImageUrl}
-                              previewTitle={previewTitle}
+                              previewTitle={draftCleanTitle}
                               isImageBroken={Boolean(
                                 previewImageUrl &&
                                   failedPreviewUrls[previewImageUrl]
@@ -2377,6 +2562,13 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                   [previewImageUrl]: true,
                                 }));
                               }}
+                              isPeeked={Boolean(peekedCards["draft"])}
+                              onTogglePeek={() =>
+                                setPeekedCards((prev) => ({
+                                  ...prev,
+                                  draft: !prev.draft,
+                                }))
+                              }
                             />
 
                             <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px]">

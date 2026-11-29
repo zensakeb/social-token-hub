@@ -28,6 +28,31 @@ function maskIdentifier(phone: string | null, email: string): string {
   return `${prefix}***@${domain}`;
 }
 
+function maskCreatorHandle(handle: string): string {
+  const trimmed = handle.trim();
+  if (!trimmed) return "";
+  const hasAt = trimmed.startsWith("@");
+  const core = hasAt ? trimmed.slice(1) : trimmed;
+  if (core.includes("****")) {
+    return trimmed;
+  }
+  let maskedCore: string;
+  if (core.length <= 2) {
+    maskedCore = `${core.slice(0, 1)}${"*".repeat(Math.max(2, core.length))}`;
+  } else if (core.length <= 4) {
+    maskedCore = `${core.slice(0, 1)}****${core.slice(-1)}`;
+  } else {
+    maskedCore = `${core.slice(0, 2)}****${core.slice(-2)}`;
+  }
+  return hasAt ? `@${maskedCore}` : maskedCore;
+}
+
+function sanitizePreviewTitle(title: string | null): string | null {
+  if (!title) return null;
+  const cleaned = title.replace(/https?:\/\/\S+/gi, "").trim();
+  return cleaned.length > 0 ? cleaned.slice(0, 200) : null;
+}
+
 export async function GET() {
   await connection();
   try {
@@ -52,28 +77,33 @@ export async function GET() {
 
     return NextResponse.json(
       {
-        campaigns: campaigns.map((c) => ({
-          id: c.id,
-          creatorHandle: c.creatorHandle,
-          platform: c.platform,
-          actionType: c.actionType,
-          targetUrl: c.targetUrl,
-          description: c.description,
-          previewImageUrl: c.previewImageUrl,
-          previewTitle: c.previewTitle,
-          rewardTokens: c.rewardTokens,
-          feeTokens: c.feeTokens,
-          platformFeeTokens: c.platformFeeTokens,
-          totalTasks: c.totalTasks,
-          completedTasks: c.completedTasks,
-          escrowTokens: c.escrowTokens,
-          lockedTokens: c.lockedTokens,
-          status: c.status,
-          createdAt: c.createdAt,
-          buyerPhoneMasked: maskIdentifier(c.buyer.phone, c.buyer.email),
-          isOwner: session?.userId === c.buyerId,
-          hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
-        })),
+        campaigns: campaigns.map((c) => {
+          const isOwner = session?.userId === c.buyerId;
+          return {
+            id: c.id,
+            creatorHandle: isOwner
+              ? c.creatorHandle
+              : maskCreatorHandle(c.creatorHandle),
+            platform: c.platform,
+            actionType: c.actionType,
+            targetUrl: c.targetUrl,
+            description: c.description,
+            previewImageUrl: c.previewImageUrl,
+            previewTitle: sanitizePreviewTitle(c.previewTitle),
+            rewardTokens: c.rewardTokens,
+            feeTokens: c.feeTokens,
+            platformFeeTokens: c.platformFeeTokens,
+            totalTasks: c.totalTasks,
+            completedTasks: c.completedTasks,
+            escrowTokens: c.escrowTokens,
+            lockedTokens: c.lockedTokens,
+            status: c.status,
+            createdAt: c.createdAt,
+            buyerPhoneMasked: maskIdentifier(c.buyer.phone, c.buyer.email),
+            isOwner,
+            hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
+          };
+        }),
         config: {
           platformFeePercent: CAMPAIGN_FEE_PERCENT,
           platformFeeCapTokens: CAMPAIGN_FEE_CAP_TOKENS,
@@ -147,7 +177,7 @@ export async function POST(request: NextRequest) {
       detected !== "OTHER" ? detected : requestedPlatform ?? "OTHER";
 
     let previewImageUrl = providedPreviewImageUrl ?? null;
-    let previewTitle = providedPreviewTitle ?? null;
+    let previewTitle = sanitizePreviewTitle(providedPreviewTitle ?? null);
 
     if (!previewImageUrl || !previewTitle) {
       try {
@@ -156,7 +186,7 @@ export async function POST(request: NextRequest) {
           previewImageUrl = fetchedPreview.previewImageUrl;
         }
         if (!previewTitle) {
-          previewTitle = fetchedPreview.previewTitle;
+          previewTitle = sanitizePreviewTitle(fetchedPreview.previewTitle);
         }
       } catch (err) {
         if (err instanceof UnsafePreviewUrlError) {
