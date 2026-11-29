@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   description:
     "Creator engagement marketplace & bKash token settlement hub.",
   verification: {
-    google: "googleea748e7944b83276.html",
+    google: "r-nSi7MyUfSNmWDXaZ6A1vCTGEuSmtBpQ4wxR3b8dDQ",
   },
 };
 
