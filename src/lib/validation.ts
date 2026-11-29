@@ -36,7 +36,7 @@ export const otpCodeSchema = z
   .regex(/^\d{6}$/, "OTP code must be 6 digits");
 
 export const sendOtpSchema = z.object({
-  purpose: z.enum(["DEPOSIT", "WITHDRAWAL"]),
+  purpose: z.enum(["REGISTER", "DEPOSIT", "WITHDRAWAL"]),
 });
 
 export const registrationConsentSchema = z.object({
@@ -52,6 +52,7 @@ export const registrationConsentSchema = z.object({
   acknowledgeTokenRules: z
     .boolean()
     .refine((val) => val === true, "You must agree to the Platform Terms & Token Rules"),
+  otpCode: otpCodeSchema,
 });
 
 export const loginSchema = z.object({

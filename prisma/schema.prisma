@@ -39,6 +39,7 @@ enum DepositStatus {
 }
 
 enum OtpPurpose {
+  REGISTER
   DEPOSIT
   WITHDRAWAL
 }

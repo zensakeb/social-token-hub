@@ -8,14 +8,19 @@ interface SendOtpEmailParams {
   purpose: OtpPurpose;
 }
 
+const PURPOSE_LABELS: Record<OtpPurpose, string> = {
+  REGISTER: "Account Activation",
+  DEPOSIT: "bKash Token Deposit",
+  WITHDRAWAL: "bKash Withdrawal",
+};
+
 export async function sendOtpEmail({
   to,
   code,
   purpose,
 }: SendOtpEmailParams): Promise<void> {
   const env = getEnv();
-  const actionLabel =
-    purpose === "DEPOSIT" ? "bKash Token Deposit" : "bKash Withdrawal";
+  const actionLabel = PURPOSE_LABELS[purpose];
 
   if (!env.SMTP_USER || !env.SMTP_PASS) {
     console.info(

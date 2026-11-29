@@ -8,6 +8,7 @@ import {
   signSessionToken,
 } from "@/lib/auth";
 import { executeLedgerEntry } from "@/lib/ledger";
+import { verifyAndConsumeEmailOtp } from "@/lib/otp";
 import { extractClientIp } from "@/lib/rate-limit";
 import { registrationConsentSchema } from "@/lib/validation";
 
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
     }
 
     const env = getEnv();
-    const { termsVersion } = parsed.data;
+    const { termsVersion, otpCode } = parsed.data;
     const ipAddress = extractClientIp(request);
     const userAgent = request.headers.get("user-agent") ?? undefined;
 
@@ -62,6 +63,14 @@ export async function POST(request: NextRequest) {
         }
         if (existing.isSuspended) {
           throw new AcceptTermsError("Account is suspended", 403);
+        }
+
+        const otpCheck = await verifyAndConsumeEmailOtp(
+          { userId: existing.id, purpose: "REGISTER", code: otpCode },
+          tx
+        );
+        if (!otpCheck.ok) {
+          return { otpError: otpCheck };
         }
 
         const consent = await tx.consentRecord.create({
@@ -113,6 +122,13 @@ export async function POST(request: NextRequest) {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }
     );
+
+    if ("otpError" in result && result.otpError) {
+      return NextResponse.json(
+        { error: result.otpError.error },
+        { status: result.otpError.status }
+      );
+    }
 
     const refreshedToken = await signSessionToken({
       userId: result.user.id,

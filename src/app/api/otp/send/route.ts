@@ -26,15 +26,6 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    if (!user.hasAcceptedLatestTerms) {
-      return NextResponse.json(
-        {
-          error:
-            "You must accept the latest Terms & Risk Disclosure before requesting OTPs",
-        },
-        { status: 403 }
-      );
-    }
 
     const body = await request.json().catch(() => null);
     const parsed = sendOtpSchema.safeParse(body);
@@ -52,6 +43,23 @@ export async function POST(request: NextRequest) {
     }
 
     const { purpose } = parsed.data;
+
+    if (purpose !== "REGISTER" && !user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        {
+          error:
+            "You must accept the latest Terms & Risk Disclosure before requesting transaction OTPs",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (purpose === "REGISTER" && user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        { error: "Account has already accepted the latest terms" },
+        { status: 400 }
+      );
+    }
 
     const rateLimit = checkRateLimit({
       key: `otp_send:user:${user.id}`,

@@ -6,7 +6,7 @@ import type { RiskDisclosureDocument } from "@/lib/compliance/risk-disclosure";
 
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT";
-type OtpPurpose = "DEPOSIT" | "WITHDRAWAL";
+type OtpPurpose = "REGISTER" | "DEPOSIT" | "WITHDRAWAL";
 
 interface UserInfo {
   id: string;
@@ -101,6 +101,8 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   // Mandatory Risk Disclosure Gate state
   const [acknowledgePlatformRisk, setAcknowledgePlatformRisk] = useState(false);
   const [acknowledgeTokenRules, setAcknowledgeTokenRules] = useState(false);
+  const [registerOtpCode, setRegisterOtpCode] = useState("");
+  const [registerOtpCooldown, setRegisterOtpCooldown] = useState(0);
 
   // Campaign form state
   const [actionType, setActionType] = useState<ActionType>("FOLLOW");
@@ -252,13 +254,20 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   }, [fetchDashboardState]);
 
   useEffect(() => {
-    if (depositOtpCooldown <= 0 && withdrawOtpCooldown <= 0) return;
+    if (
+      registerOtpCooldown <= 0 &&
+      depositOtpCooldown <= 0 &&
+      withdrawOtpCooldown <= 0
+    ) {
+      return;
+    }
     const timer = setInterval(() => {
+      setRegisterOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setDepositOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setWithdrawOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [depositOtpCooldown, withdrawOtpCooldown]);
+  }, [registerOtpCooldown, depositOtpCooldown, withdrawOtpCooldown]);
 
   const safeReward = Math.max(0, rewardTokens);
   const safeTasks = Math.max(0, totalTasks);
@@ -285,6 +294,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           termsVersion: riskDisclosure.version,
           acknowledgePlatformRisk,
           acknowledgeTokenRules,
+          otpCode: registerOtpCode,
         }),
       });
       const data = await res.json();
@@ -296,6 +306,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         });
         return;
       }
+      setRegisterOtpCode("");
       setUser(data.user);
       setBanner({
         type: "success",
@@ -334,7 +345,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       const data = await res.json();
       if (!res.ok) {
         if (typeof data.retryAfterSeconds === "number") {
-          if (purpose === "DEPOSIT") {
+          if (purpose === "REGISTER") {
+            setRegisterOtpCooldown(data.retryAfterSeconds);
+          } else if (purpose === "DEPOSIT") {
             setDepositOtpCooldown(data.retryAfterSeconds);
           } else {
             setWithdrawOtpCooldown(data.retryAfterSeconds);
@@ -348,7 +361,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       }
 
       const cooldown = Number(data.cooldownSeconds ?? 60);
-      if (purpose === "DEPOSIT") {
+      if (purpose === "REGISTER") {
+        setRegisterOtpCooldown(cooldown);
+      } else if (purpose === "DEPOSIT") {
         setDepositOtpCooldown(cooldown);
       } else {
         setWithdrawOtpCooldown(cooldown);
@@ -707,13 +722,47 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                 </label>
               </div>
 
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-300">
+                    Gmail 6-Digit Activation OTP
+                  </label>
+                  <button
+                    type="button"
+                    disabled={
+                      registerOtpCooldown > 0 || submitting === "otp:REGISTER"
+                    }
+                    onClick={() => handleSendOtp("REGISTER")}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {submitting === "otp:REGISTER"
+                      ? "Sending..."
+                      : registerOtpCooldown > 0
+                        ? `Resend in ${registerOtpCooldown}s`
+                        : "Send OTP to Gmail"}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  minLength={6}
+                  maxLength={6}
+                  pattern="\d{6}"
+                  placeholder="Enter 6-digit OTP from Gmail"
+                  value={registerOtpCode}
+                  onChange={(e) => setRegisterOtpCode(e.target.value)}
+                  className="mt-2.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 font-mono text-sm tracking-widest text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
               <button
                 type="submit"
                 disabled={submitting === "accept-terms"}
                 className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
               >
                 {submitting === "accept-terms"
-                  ? "Recording Consent & Activating..."
+                  ? "Verifying OTP & Activating..."
                   : `Accept & Activate Account${config.signupBonusTokens > 0 ? ` (+${config.signupBonusTokens} bonus tokens)` : ""}`}
               </button>
             </form>
