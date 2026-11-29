@@ -16,6 +16,9 @@ export const metadata: Metadata = {
   title: "Social Token Hub",
   description:
     "Creator engagement marketplace & bKash token settlement hub.",
+  verification: {
+    google: "googleea748e7944b83276.html",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
