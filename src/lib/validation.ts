@@ -103,7 +103,7 @@ export const optionalHttpsUrlSchema = z
     (val) =>
       val === undefined ||
       (val.startsWith("https://") && z.string().url().safeParse(val).success),
-    "Avatar URL must be a valid https:// URL"
+    "Must be a valid https:// URL"
   );
 
 const socialHandleFieldSchema = z
@@ -203,13 +203,20 @@ const rawCreateCampaignSchema = z.object({
     .trim()
     .min(2, "Creator handle must be at least 2 characters")
     .max(60, "Creator handle must be at most 60 characters"),
-  actionType: z.enum(["LIKE", "COMMENT", "SHARE"]),
+  actionType: z.enum(["LIKE", "COMMENT", "SHARE", "FOLLOW"]),
   targetUrl: directPostUrlSchema,
   description: z
     .string()
     .trim()
     .min(10, "Task instructions must be at least 10 characters")
     .max(300, "Task instructions must be at most 300 characters"),
+  previewImageUrl: optionalHttpsUrlSchema,
+  previewTitle: z
+    .string()
+    .trim()
+    .max(200, "Preview title must be at most 200 characters")
+    .optional()
+    .transform((val) => (val === "" ? undefined : val)),
   platform: z
     .enum(["FACEBOOK", "INSTAGRAM", "X", "YOUTUBE", "TIKTOK", "OTHER"])
     .optional(),
@@ -235,6 +242,10 @@ export const createCampaignSchema = z.preprocess((input) => {
     actionType: obj.actionType ?? obj.engagementType,
   };
 }, rawCreateCampaignSchema);
+
+export const previewCampaignUrlSchema = z.object({
+  url: directPostUrlSchema,
+});
 
 const rawCreateWithdrawalSchema = z.object({
   bkashPhone: bdPhoneSchema,

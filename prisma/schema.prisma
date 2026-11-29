@@ -131,8 +131,10 @@ model Campaign {
   creatorHandle  String             @default("")
   platform       String             @default("SOCIAL")
   actionType     CampaignActionType
-  targetUrl      String
-  description    String             @default("")
+  targetUrl         String
+  description       String             @default("")
+  previewImageUrl   String?
+  previewTitle      String?
   rewardTokens      Int
   feeTokens         Int
   platformFeeTokens Int                @default(0)

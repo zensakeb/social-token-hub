@@ -12,14 +12,11 @@ import {
   calculateCampaignFee,
   calculateWithdrawalBreakdown,
 } from "@/lib/economics";
-import {
-  detectPlatformFromUrl,
-  type DetectedPlatform,
-} from "@/lib/validation";
+import { detectPlatformFromUrl } from "@/lib/validation";
 
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT" | "SHARE";
-type PromotionActionType = "LIKE" | "COMMENT" | "SHARE";
+type PromotionActionType = "LIKE" | "COMMENT" | "SHARE" | "FOLLOW";
 type OtpPurpose = "DEPOSIT" | "WITHDRAWAL";
 type WorkspaceTab = "earn" | "promote" | "wallet";
 type HistoryTab = "deposits" | "withdrawals";
@@ -56,6 +53,8 @@ interface CampaignItem {
   actionType: ActionType;
   targetUrl: string;
   description: string;
+  previewImageUrl: string | null;
+  previewTitle: string | null;
   rewardTokens: number;
   feeTokens: number;
   platformFeeTokens?: number;
@@ -129,7 +128,14 @@ const ACTION_BADGE_STYLES: Record<ActionType, string> = {
   SHARE: "bg-sky-50 text-sky-700 ring-sky-600/20",
 };
 
-const PLATFORM_LABELS: Record<DetectedPlatform | "SOCIAL", string> = {
+const ACTION_CTA_LABELS: Record<ActionType, string> = {
+  LIKE: "Like Post",
+  COMMENT: "Comment on Post",
+  SHARE: "Share Post",
+  FOLLOW: "Follow Account",
+};
+
+const PLATFORM_LABELS: Record<string, string> = {
   FACEBOOK: "Facebook",
   INSTAGRAM: "Instagram",
   X: "X",
@@ -139,31 +145,246 @@ const PLATFORM_LABELS: Record<DetectedPlatform | "SOCIAL", string> = {
   SOCIAL: "Social",
 };
 
+const PLATFORM_BADGE_STYLES: Record<string, string> = {
+  FACEBOOK: "bg-blue-50 text-blue-700 ring-blue-600/20",
+  INSTAGRAM: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/20",
+  X: "bg-slate-900 text-white ring-slate-900/20",
+  YOUTUBE: "bg-rose-50 text-rose-700 ring-rose-600/20",
+  TIKTOK: "bg-cyan-50 text-cyan-800 ring-cyan-600/20",
+  OTHER: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+  SOCIAL: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
+};
+
+const PLATFORM_AVATAR_STYLES: Record<string, string> = {
+  FACEBOOK: "bg-blue-600 text-white",
+  INSTAGRAM: "bg-gradient-to-br from-fuchsia-600 to-amber-500 text-white",
+  X: "bg-slate-900 text-white",
+  YOUTUBE: "bg-rose-600 text-white",
+  TIKTOK: "bg-slate-900 text-cyan-300",
+  OTHER: "bg-indigo-600 text-white",
+  SOCIAL: "bg-indigo-600 text-white",
+};
+
 const ENGAGEMENT_OPTIONS: Array<{
   type: PromotionActionType;
   label: string;
   hint: string;
-  icon: string;
 }> = [
   {
     type: "LIKE",
     label: "Like",
     hint: "Heart or thumbs-up the post",
-    icon: "♥",
   },
   {
     type: "COMMENT",
     label: "Comment",
     hint: "Write a genuine reply",
-    icon: "💬",
   },
   {
     type: "SHARE",
     label: "Share",
     hint: "Repost or share publicly",
-    icon: "↗",
+  },
+  {
+    type: "FOLLOW",
+    label: "Follow",
+    hint: "Follow creator profile or page",
   },
 ];
+
+function ActionIcon({
+  type,
+  className = "h-4 w-4",
+}: {
+  type: ActionType;
+  className?: string;
+}) {
+  switch (type) {
+    case "LIKE":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+        </svg>
+      );
+    case "COMMENT":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+        </svg>
+      );
+    case "SHARE":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="18" cy="5" r="3" />
+          <circle cx="6" cy="12" r="3" />
+          <circle cx="18" cy="19" r="3" />
+          <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" />
+          <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" />
+        </svg>
+      );
+    case "FOLLOW":
+      return (
+        <svg
+          className={className}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <line x1="19" x2="19" y1="8" y2="14" />
+          <line x1="22" x2="16" y1="11" y2="11" />
+        </svg>
+      );
+  }
+}
+
+function getDisplayDomain(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return "social post";
+  }
+}
+
+function SocialPostMediaPreview({
+  targetUrl,
+  platform,
+  previewImageUrl,
+  previewTitle,
+  isImageBroken,
+  onImageError,
+}: {
+  targetUrl: string;
+  platform: string;
+  previewImageUrl: string | null | undefined;
+  previewTitle: string | null | undefined;
+  isImageBroken?: boolean;
+  onImageError?: () => void;
+}) {
+  const safeImage =
+    previewImageUrl &&
+    previewImageUrl.trim().startsWith("https://") &&
+    !isImageBroken
+      ? previewImageUrl.trim()
+      : null;
+  const platformLabel = PLATFORM_LABELS[platform] ?? "Social";
+  const domain = targetUrl ? getDisplayDomain(targetUrl) : "https://...";
+  const hasClickableUrl = targetUrl.trim().startsWith("https://");
+
+  if (safeImage) {
+    const mediaBody = (
+      <div className="group overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100">
+        <div className="aspect-video max-h-64 w-full overflow-hidden bg-slate-100">
+          <Image
+            src={safeImage}
+            alt={previewTitle || `${platformLabel} post preview`}
+            width={800}
+            height={450}
+            unoptimized
+            referrerPolicy="no-referrer"
+            onError={onImageError}
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+          />
+        </div>
+        {(previewTitle || domain) && (
+          <div className="flex items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/90 px-3.5 py-2 text-xs">
+            <span className="truncate font-medium text-slate-700">
+              {previewTitle || domain}
+            </span>
+            <span className="shrink-0 font-semibold text-indigo-600">
+              Open ↗
+            </span>
+          </div>
+        )}
+      </div>
+    );
+
+    if (!hasClickableUrl) {
+      return mediaBody;
+    }
+
+    return (
+      <a
+        href={targetUrl.trim()}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block focus:outline-none focus:ring-2 focus:ring-indigo-500/30 rounded-xl"
+      >
+        {mediaBody}
+      </a>
+    );
+  }
+
+  const fallbackBanner = (
+    <div className="group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-gradient-to-r from-slate-50 to-slate-100/80 p-3.5 transition hover:border-indigo-200 hover:from-indigo-50/40 hover:to-slate-50">
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-xs ${
+            PLATFORM_AVATAR_STYLES[platform] ?? PLATFORM_AVATAR_STYLES.SOCIAL
+          }`}
+        >
+          {platformLabel.slice(0, 2).toUpperCase()}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold text-slate-900">
+            {previewTitle || `${platformLabel} Post Preview`}
+          </p>
+          <p className="truncate text-[11px] text-slate-500">{domain}</p>
+        </div>
+      </div>
+      <span className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 shadow-2xs transition group-hover:bg-indigo-50">
+        View Original Post ↗
+      </span>
+    </div>
+  );
+
+  if (!hasClickableUrl) {
+    return fallbackBanner;
+  }
+
+  return (
+    <a
+      href={targetUrl.trim()}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+    >
+      {fallbackBanner}
+    </a>
+  );
+}
 
 const SOCIAL_PLATFORMS: Array<{
   key: keyof SocialHandles;
@@ -293,8 +514,15 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [actionType, setActionType] = useState<PromotionActionType>("LIKE");
   const [targetUrl, setTargetUrl] = useState("");
   const [description, setDescription] = useState("");
+  const [previewImageUrl, setPreviewImageUrl] = useState("");
+  const [previewTitle, setPreviewTitle] = useState("");
+  const [manualPreviewImage, setManualPreviewImage] = useState(false);
+  const [previewFetching, setPreviewFetching] = useState(false);
   const [rewardTokens, setRewardTokens] = useState(10);
   const [totalTasks, setTotalTasks] = useState(10);
+  const [failedPreviewUrls, setFailedPreviewUrls] = useState<
+    Record<string, boolean>
+  >({});
 
   // Deposit form state
   const [senderBkash, setSenderBkash] = useState("");
@@ -482,6 +710,63 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }, 1000);
     return () => clearInterval(timer);
   }, [depositOtpCooldown, withdrawOtpCooldown]);
+
+  useEffect(() => {
+    if (!user || activeTab !== "promote") {
+      return;
+    }
+    const trimmed = targetUrl.trim();
+    let isValidHttpsPostUrl = false;
+    try {
+      const parsed = new URL(trimmed);
+      const hasPath = parsed.pathname.replace(/\/+$/, "").length > 0;
+      const hasQuery = parsed.search.length > 1;
+      isValidHttpsPostUrl =
+        parsed.protocol === "https:" && (hasPath || hasQuery);
+    } catch {
+      isValidHttpsPostUrl = false;
+    }
+
+    if (!isValidHttpsPostUrl) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setPreviewFetching(true);
+      try {
+        const res = await fetch("/api/campaigns/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: trimmed }),
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted) {
+          return;
+        }
+        const data = (await res.json()) as {
+          previewImageUrl?: string | null;
+          previewTitle?: string | null;
+        };
+        if (controller.signal.aborted) return;
+        setPreviewTitle(data.previewTitle ?? "");
+        if (!manualPreviewImage) {
+          setPreviewImageUrl(data.previewImageUrl ?? "");
+        }
+      } catch {
+        // Ignore abort or network failures; creator can still enter optional image URL manually.
+      } finally {
+        if (!controller.signal.aborted) {
+          setPreviewFetching(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [targetUrl, activeTab, user, manualPreviewImage]);
 
   const safeReward = Math.max(0, Number.isFinite(rewardTokens) ? rewardTokens : 0);
   const safeTasks = Math.max(0, Number.isFinite(totalTasks) ? totalTasks : 0);
@@ -674,6 +959,8 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           actionType,
           targetUrl,
           description,
+          previewImageUrl: previewImageUrl.trim() || undefined,
+          previewTitle: previewTitle.trim() || undefined,
           rewardTokens,
           totalTasks,
         }),
@@ -689,6 +976,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       }
       setTargetUrl("");
       setDescription("");
+      setPreviewImageUrl("");
+      setPreviewTitle("");
+      setManualPreviewImage(false);
       setBanner({
         type: "success",
         text: `Campaign created (${data.campaign.platform} • ${data.campaign.actionType}). Locked ${data.campaign.lockedTokens} tokens.`,
@@ -1407,113 +1697,166 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         socialHandle: "",
                         proofUrl: "",
                       };
+                      const displayHandle =
+                        c.creatorHandle || c.buyerPhoneMasked || "Creator";
+                      const avatarInitial =
+                        displayHandle
+                          .replace(/^@/, "")
+                          .trim()
+                          .slice(0, 1)
+                          .toUpperCase() || "C";
+                      const platformKey = c.platform || "SOCIAL";
+                      const platformLabel =
+                        PLATFORM_LABELS[platformKey] ?? "Social";
 
                       return (
                         <article
                           key={c.id}
-                          className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs transition hover:border-slate-300"
+                          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs transition hover:border-slate-300"
                         >
-                          <div className="space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
+                          <div className="space-y-4 p-6 pb-4">
+                            {/* Post Header */}
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex min-w-0 items-center gap-3">
                                 <span
-                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset ${ACTION_BADGE_STYLES[c.actionType]}`}
-                                >
-                                  {c.platform || "SOCIAL"} • {c.actionType}
-                                </span>
-                                <span
-                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                    c.status === "ACTIVE"
-                                      ? "bg-slate-100 text-slate-700"
-                                      : "bg-slate-100 text-slate-500"
+                                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-2xs ${
+                                    PLATFORM_AVATAR_STYLES[platformKey] ??
+                                    PLATFORM_AVATAR_STYLES.SOCIAL
                                   }`}
                                 >
-                                  {c.status}
+                                  {avatarInitial}
                                 </span>
-                                {c.isOwner && (
-                                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                                    Your Campaign
-                                  </span>
-                                )}
-                                {c.hasClaimed && (
-                                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                                    Claimed
-                                  </span>
-                                )}
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate text-sm font-bold text-slate-900">
+                                      {displayHandle}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                        PLATFORM_BADGE_STYLES[platformKey] ??
+                                        PLATFORM_BADGE_STYLES.SOCIAL
+                                      }`}
+                                    >
+                                      {platformLabel}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                    <span>{c.status}</span>
+                                    {c.isOwner && (
+                                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                                        Your Campaign
+                                      </span>
+                                    )}
+                                    {c.hasClaimed && (
+                                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                        Claimed
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
 
-                              <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                              <span className="shrink-0 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
                                 +{c.rewardTokens} Tokens
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span className="text-slate-500">
-                                Posted by{" "}
-                                <strong className="font-semibold text-slate-800">
-                                  {c.creatorHandle || c.buyerPhoneMasked}
-                                </strong>
-                              </span>
-                              <a
-                                href={c.targetUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                              >
-                                Open Post ↗
-                              </a>
-                            </div>
-
-                            {c.description && (
-                              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700">
-                                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                  Task Instructions
+                            {/* Post Body & Task Instructions */}
+                            <div className="space-y-2.5">
+                              {c.previewTitle && (
+                                <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900">
+                                  {c.previewTitle}
                                 </p>
-                                <p>{c.description}</p>
-                              </div>
-                            )}
-
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between text-xs">
-                                <span className="font-medium text-slate-600">
-                                  Progress
-                                </span>
-                                <span className="font-semibold text-slate-900">
-                                  {c.completedTasks} / {c.totalTasks} tasks
-                                </span>
-                              </div>
-                              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                                <div
-                                  className="h-full rounded-full bg-emerald-500 transition-all"
-                                  style={{ width: `${progressPct}%` }}
-                                />
-                              </div>
+                              )}
+                              {c.description && (
+                                <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700">
+                                  <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                    Task Instructions
+                                  </p>
+                                  <p>{c.description}</p>
+                                </div>
+                              )}
                             </div>
+
+                            {/* Post Media Preview */}
+                            <SocialPostMediaPreview
+                              targetUrl={c.targetUrl}
+                              platform={platformKey}
+                              previewImageUrl={c.previewImageUrl}
+                              previewTitle={c.previewTitle}
+                              isImageBroken={Boolean(
+                                c.previewImageUrl &&
+                                  failedPreviewUrls[c.previewImageUrl]
+                              )}
+                              onImageError={() => {
+                                if (!c.previewImageUrl) return;
+                                const failedUrl = c.previewImageUrl;
+                                setFailedPreviewUrls((prev) => ({
+                                  ...prev,
+                                  [failedUrl]: true,
+                                }));
+                              }}
+                            />
                           </div>
 
-                          <div className="mt-5 border-t border-slate-100 pt-4">
+                          {/* Social Action Bar, Progress & Claim Drawer */}
+                          <div className="space-y-3 border-t border-slate-100 bg-slate-50/50 px-6 py-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ring-inset ${ACTION_BADGE_STYLES[c.actionType]}`}
+                              >
+                                <ActionIcon
+                                  type={c.actionType}
+                                  className="h-3.5 w-3.5"
+                                />
+                                {ACTION_CTA_LABELS[c.actionType]}
+                              </span>
+                              <span className="font-semibold text-slate-700">
+                                {c.completedTasks} / {c.totalTasks} tasks
+                              </span>
+                            </div>
+
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                              <div
+                                className="h-full rounded-full bg-emerald-500 transition-all"
+                                style={{ width: `${progressPct}%` }}
+                              />
+                            </div>
+
                             {canClaim ? (
-                              <div className="space-y-3">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleClaimDrawer(c.id)}
-                                  className={`w-full rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
-                                    isDrawerOpen
-                                      ? "border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200"
-                                      : "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                                  }`}
-                                >
-                                  {isDrawerOpen
-                                    ? "Cancel Submission"
-                                    : "Complete Task"}
-                                </button>
+                              <div className="space-y-3 pt-1">
+                                <div className="grid grid-cols-2 gap-2.5">
+                                  <a
+                                    href={c.targetUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center justify-center rounded-xl border border-indigo-200 bg-white px-3 py-2.5 text-xs font-semibold text-indigo-700 shadow-2xs transition hover:bg-indigo-50"
+                                  >
+                                    Open Post ↗
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleClaimDrawer(c.id)
+                                    }
+                                    className={`rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                                      isDrawerOpen
+                                        ? "border border-slate-200 bg-slate-200 text-slate-700 hover:bg-slate-300"
+                                        : "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                                    }`}
+                                  >
+                                    {isDrawerOpen
+                                      ? "Cancel"
+                                      : "Submit Proof"}
+                                  </button>
+                                </div>
 
                                 {isDrawerOpen && (
                                   <form
                                     onSubmit={(e) =>
                                       handleCompleteTask(e, c.id)
                                     }
-                                    className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50 p-4"
+                                    className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
                                   >
                                     <div>
                                       <label className="block text-[11px] font-semibold text-slate-700">
@@ -1571,7 +1914,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                 )}
                               </div>
                             ) : (
-                              <div className="flex items-center justify-between text-xs text-slate-500">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
                                 <span>
                                   {c.isOwner
                                     ? "You created this campaign"
@@ -1581,9 +1924,14 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                         ? "Account suspended"
                                         : "Campaign completed"}
                                 </span>
-                                <span className="font-mono text-[11px]">
-                                  Locked: {c.lockedTokens}
-                                </span>
+                                <a
+                                  href={c.targetUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-indigo-600 hover:underline"
+                                >
+                                  Open Post ↗
+                                </a>
                               </div>
                             )}
                           </div>
@@ -1652,16 +2000,21 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       )}
                     </div>
 
-                    {/* Step 2: Exact Post Link */}
+                    {/* Step 2: Exact Post / Profile Link */}
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="block text-xs font-semibold text-slate-800">
                           <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
                             2
                           </span>
-                          Exact Post Link
+                          Exact Post / Profile Link
                         </label>
                         <div className="flex items-center gap-2">
+                          {previewFetching && (
+                            <span className="text-[11px] font-medium text-indigo-600">
+                              Fetching preview...
+                            </span>
+                          )}
                           {targetUrl.trim() && (
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
                               {PLATFORM_LABELS[detectPlatformFromUrl(targetUrl)]}
@@ -1682,11 +2035,50 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                       <input
                         type="url"
                         required
-                        placeholder="https://www.instagram.com/p/..."
+                        placeholder="https://www.instagram.com/p/... or profile link"
                         value={targetUrl}
-                        onChange={(e) => setTargetUrl(e.target.value)}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setTargetUrl(nextVal);
+                          if (!nextVal.trim()) {
+                            setPreviewTitle("");
+                            if (!manualPreviewImage) {
+                              setPreviewImageUrl("");
+                            }
+                          }
+                        }}
                         className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                       />
+                      <div className="pt-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-[11px] font-medium text-slate-600">
+                            Post Image / Screenshot URL (Optional)
+                          </label>
+                          {previewImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewImageUrl("");
+                                setManualPreviewImage(false);
+                              }}
+                              className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="url"
+                          placeholder="https://... (auto-filled when link preview is available)"
+                          value={previewImageUrl}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPreviewImageUrl(val);
+                            setManualPreviewImage(val.trim().length > 0);
+                          }}
+                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        />
+                      </div>
                     </div>
 
                     {/* Step 3: Engagement Type Needed */}
@@ -1697,7 +2089,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                         </span>
                         Engagement Type Needed
                       </label>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         {ENGAGEMENT_OPTIONS.map((opt) => (
                           <button
                             key={opt.type}
@@ -1710,7 +2102,15 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                             }`}
                           >
                             <div className="flex items-center gap-2">
-                              <span className="text-sm">{opt.icon}</span>
+                              <span
+                                className={
+                                  actionType === opt.type
+                                    ? "text-indigo-600"
+                                    : "text-slate-600"
+                                }
+                              >
+                                <ActionIcon type={opt.type} className="h-4 w-4" />
+                              </span>
                               <span
                                 className={`text-xs font-bold ${
                                   actionType === opt.type
@@ -1822,81 +2222,181 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                   </form>
                 </div>
 
-                {/* Sticky Live Cost Breakdown Card */}
+                {/* Sticky Live Cost Breakdown & Post Card Preview */}
                 <aside className="lg:col-span-2">
-                  <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs lg:sticky lg:top-24">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Live Cost Breakdown
-                    </h3>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Calculated at {config.platformFeePercent}% of reward pool
-                      (capped at{" "}
-                      {(
-                        config.platformFeeCapTokens ?? CAMPAIGN_FEE_CAP_TOKENS
-                      ).toLocaleString()}{" "}
-                      tokens max per post).
-                    </p>
+                  <div className="space-y-6 lg:sticky lg:top-24">
+                    <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Live Cost Breakdown
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Calculated at {config.platformFeePercent}% of reward pool
+                        (capped at{" "}
+                        {(
+                          config.platformFeeCapTokens ?? CAMPAIGN_FEE_CAP_TOKENS
+                        ).toLocaleString()}{" "}
+                        tokens max per post).
+                      </p>
 
-                    <dl className="mt-5 space-y-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <dt className="text-slate-600">
-                          Reward Pool ({safeReward.toLocaleString()} ×{" "}
-                          {safeTasks.toLocaleString()})
-                        </dt>
-                        <dd className="font-semibold text-slate-900">
-                          {basePool.toLocaleString()} tokens
-                        </dd>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <dt className="flex flex-wrap items-center gap-1.5 text-slate-600">
-                          <span>Platform Fee ({config.platformFeePercent}%)</span>
-                          {isCampaignFeeCapped && (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                              Capped at 1,000 tokens max
-                            </span>
-                          )}
-                        </dt>
-                        <dd className="font-semibold text-slate-900">
-                          {estimatedFee.toLocaleString()} tokens
-                        </dd>
-                      </div>
-                      <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-sm">
-                        <dt className="font-bold text-slate-900">
-                          Total Tokens Required
-                        </dt>
-                        <dd className="font-bold text-indigo-600">
-                          {estimatedLock.toLocaleString()} tokens
-                        </dd>
-                      </div>
-                      <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                        <dt className="text-slate-600">Current Balance</dt>
-                        <dd className="font-medium text-slate-800">
-                          {user.availableTokens.toLocaleString()} tokens
-                        </dd>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <dt className="text-slate-600">Remaining Balance</dt>
-                        <dd
-                          className={`font-bold ${
-                            remainingAfterLock < 0
-                              ? "text-rose-600"
-                              : "text-emerald-600"
-                          }`}
+                      <dl className="mt-5 space-y-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-600">
+                            Reward Pool ({safeReward.toLocaleString()} ×{" "}
+                            {safeTasks.toLocaleString()})
+                          </dt>
+                          <dd className="font-semibold text-slate-900">
+                            {basePool.toLocaleString()} tokens
+                          </dd>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <dt className="flex flex-wrap items-center gap-1.5 text-slate-600">
+                            <span>Platform Fee ({config.platformFeePercent}%)</span>
+                            {isCampaignFeeCapped && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                                Capped at 1,000 tokens max
+                              </span>
+                            )}
+                          </dt>
+                          <dd className="font-semibold text-slate-900">
+                            {estimatedFee.toLocaleString()} tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-sm">
+                          <dt className="font-bold text-slate-900">
+                            Total Tokens Required
+                          </dt>
+                          <dd className="font-bold text-indigo-600">
+                            {estimatedLock.toLocaleString()} tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+                          <dt className="text-slate-600">Current Balance</dt>
+                          <dd className="font-medium text-slate-800">
+                            {user.availableTokens.toLocaleString()} tokens
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-600">Remaining Balance</dt>
+                          <dd
+                            className={`font-bold ${
+                              remainingAfterLock < 0
+                                ? "text-rose-600"
+                                : "text-emerald-600"
+                            }`}
+                          >
+                            {remainingAfterLock.toLocaleString()} tokens
+                          </dd>
+                        </div>
+                      </dl>
+
+                      {remainingAfterLock < 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("wallet")}
+                          className="mt-5 w-full rounded-xl border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
                         >
-                          {remainingAfterLock.toLocaleString()} tokens
-                        </dd>
-                      </div>
-                    </dl>
+                          Top up Tokens via bKash →
+                        </button>
+                      )}
+                    </div>
 
-                    {remainingAfterLock < 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("wallet")}
-                        className="mt-5 w-full rounded-xl border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
-                      >
-                        Top up Tokens via bKash →
-                      </button>
-                    )}
+                    {/* Live Post Card Preview */}
+                    <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Post Card Preview
+                        </span>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                          +{safeReward} Tokens
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const draftPlatform = targetUrl.trim()
+                          ? detectPlatformFromUrl(targetUrl)
+                          : "SOCIAL";
+                        const draftHandle = creatorHandle.trim() || "@creator";
+                        const draftInitial =
+                          draftHandle
+                            .replace(/^@/, "")
+                            .slice(0, 1)
+                            .toUpperCase() || "C";
+
+                        return (
+                          <div className="space-y-3">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                                  PLATFORM_AVATAR_STYLES[draftPlatform] ??
+                                  PLATFORM_AVATAR_STYLES.SOCIAL
+                                }`}
+                              >
+                                {draftInitial}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-xs font-bold text-slate-900">
+                                    {draftHandle}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                      PLATFORM_BADGE_STYLES[draftPlatform] ??
+                                      PLATFORM_BADGE_STYLES.SOCIAL
+                                    }`}
+                                  >
+                                    {PLATFORM_LABELS[draftPlatform] ?? "Social"}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {previewTitle && (
+                              <p className="line-clamp-2 text-xs font-semibold text-slate-900">
+                                {previewTitle}
+                              </p>
+                            )}
+
+                            <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs text-slate-600">
+                              {description.trim() ||
+                                "Your clear task instructions will appear here."}
+                            </div>
+
+                            <SocialPostMediaPreview
+                              targetUrl={targetUrl}
+                              platform={draftPlatform}
+                              previewImageUrl={previewImageUrl}
+                              previewTitle={previewTitle}
+                              isImageBroken={Boolean(
+                                previewImageUrl &&
+                                  failedPreviewUrls[previewImageUrl]
+                              )}
+                              onImageError={() => {
+                                if (!previewImageUrl) return;
+                                setFailedPreviewUrls((prev) => ({
+                                  ...prev,
+                                  [previewImageUrl]: true,
+                                }));
+                              }}
+                            />
+
+                            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px]">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold ring-1 ring-inset ${ACTION_BADGE_STYLES[actionType]}`}
+                              >
+                                <ActionIcon
+                                  type={actionType}
+                                  className="h-3 w-3"
+                                />
+                                {ACTION_CTA_LABELS[actionType]}
+                              </span>
+                              <span className="font-medium text-slate-500">
+                                0 / {safeTasks} tasks
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </aside>
               </section>

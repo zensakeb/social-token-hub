@@ -12,6 +12,7 @@ import {
   InsufficientBalanceError,
   executeLedgerEntry,
 } from "@/lib/ledger";
+import { UnsafePreviewUrlError, fetchLinkPreview } from "@/lib/preview";
 import {
   createCampaignSchema,
   detectPlatformFromUrl,
@@ -58,6 +59,8 @@ export async function GET() {
           actionType: c.actionType,
           targetUrl: c.targetUrl,
           description: c.description,
+          previewImageUrl: c.previewImageUrl,
+          previewTitle: c.previewTitle,
           rewardTokens: c.rewardTokens,
           feeTokens: c.feeTokens,
           platformFeeTokens: c.platformFeeTokens,
@@ -133,6 +136,8 @@ export async function POST(request: NextRequest) {
       actionType,
       targetUrl,
       description,
+      previewImageUrl: providedPreviewImageUrl,
+      previewTitle: providedPreviewTitle,
       platform: requestedPlatform,
       rewardTokens,
       totalTasks,
@@ -140,6 +145,25 @@ export async function POST(request: NextRequest) {
     const detected = detectPlatformFromUrl(targetUrl);
     const platform =
       detected !== "OTHER" ? detected : requestedPlatform ?? "OTHER";
+
+    let previewImageUrl = providedPreviewImageUrl ?? null;
+    let previewTitle = providedPreviewTitle ?? null;
+
+    if (!previewImageUrl || !previewTitle) {
+      try {
+        const fetchedPreview = await fetchLinkPreview(targetUrl);
+        if (!previewImageUrl) {
+          previewImageUrl = fetchedPreview.previewImageUrl;
+        }
+        if (!previewTitle) {
+          previewTitle = fetchedPreview.previewTitle;
+        }
+      } catch (err) {
+        if (err instanceof UnsafePreviewUrlError) {
+          return NextResponse.json({ error: err.message }, { status: 400 });
+        }
+      }
+    }
 
     const rawKey =
       parsed.data.idempotencyKey ??
@@ -222,6 +246,8 @@ export async function POST(request: NextRequest) {
             actionType,
             targetUrl,
             description,
+            previewImageUrl,
+            previewTitle,
             rewardTokens,
             feeTokens: platformFee,
             platformFeeTokens: platformFee,
