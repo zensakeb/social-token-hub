@@ -21,6 +21,15 @@ export const bdPhoneSchema = z
     "Must be a valid Bangladeshi mobile number (e.g., 017XXXXXXXX)"
   );
 
+export const httpUrlSchema = z
+  .string()
+  .trim()
+  .url("Must be a valid URL")
+  .refine(
+    (val) => val.startsWith("https://") || val.startsWith("http://"),
+    "URL must use http:// or https://"
+  );
+
 export const registerSchema = z.object({
   phone: bdPhoneSchema,
   password: z
@@ -49,14 +58,7 @@ export const loginSchema = z.object({
 
 export const createCampaignSchema = z.object({
   actionType: z.enum(["FOLLOW", "LIKE", "COMMENT"]),
-  targetUrl: z
-    .string()
-    .trim()
-    .url("Must be a valid URL")
-    .refine(
-      (val) => val.startsWith("https://") || val.startsWith("http://"),
-      "Target URL must use http:// or https://"
-    ),
+  targetUrl: httpUrlSchema,
   rewardTokens: z.coerce
     .number()
     .int("Reward tokens must be a whole number")
@@ -75,7 +77,62 @@ export const createWithdrawalSchema = z.object({
   tokensAmount: z.coerce
     .number()
     .int("Withdrawal amount must be a whole number of tokens")
-    .min(100, "Minimum withdrawal is 100 tokens")
+    .min(1, "Withdrawal amount must be positive")
     .max(1000000, "Maximum withdrawal is 1,000,000 tokens"),
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
+
+export const completeTaskSchema = z.object({
+  campaignId: z.string().trim().min(1, "campaignId is required"),
+  socialHandle: z
+    .string()
+    .trim()
+    .min(2, "Social handle must be at least 2 characters")
+    .max(100, "Social handle must be at most 100 characters"),
+  proofUrl: httpUrlSchema,
+});
+
+export const createDepositSchema = z.object({
+  senderBkash: bdPhoneSchema,
+  bkashTrxId: z
+    .string()
+    .trim()
+    .transform((val) => val.toUpperCase())
+    .refine(
+      (val) => /^[A-Z0-9]{6,20}$/.test(val),
+      "bKash TrxID must be 6-20 alphanumeric characters"
+    ),
+  bdtAmount: z.coerce
+    .number()
+    .int("BDT amount must be a whole number")
+    .min(50, "Minimum deposit is 50 BDT")
+    .max(50000, "Maximum deposit is 50,000 BDT"),
+});
+
+export const adminDepositActionSchema = z.object({
+  depositId: z.string().trim().min(1, "depositId is required"),
+  action: z.enum(["APPROVE", "REJECT"]),
+  adminNote: z.string().trim().max(500).optional(),
+});
+
+export const adminWithdrawalActionSchema = z
+  .object({
+    withdrawalId: z.string().trim().min(1, "withdrawalId is required"),
+    action: z.enum(["MARK_PAID", "REJECT"]),
+    bkashTrxId: z
+      .string()
+      .trim()
+      .transform((val) => (val ? val.toUpperCase() : undefined))
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.action !== "MARK_PAID" ||
+      (typeof data.bkashTrxId === "string" &&
+        /^[A-Z0-9]{6,20}$/.test(data.bkashTrxId)),
+    {
+      message:
+        "Valid 6-20 character alphanumeric bKash TrxID is required when marking PAID",
+      path: ["bkashTrxId"],
+    }
+  );

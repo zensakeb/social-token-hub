@@ -73,13 +73,23 @@ export async function POST(request: NextRequest) {
     }
 
     const { bkashPhone, tokensAmount } = parsed.data;
+    const env = getEnv();
+
+    if (tokensAmount < env.MIN_WITHDRAWAL_TOKENS) {
+      return NextResponse.json(
+        {
+          error: `Minimum withdrawal is ${env.MIN_WITHDRAWAL_TOKENS} tokens`,
+        },
+        { status: 400 }
+      );
+    }
+
     const rawKey =
       parsed.data.idempotencyKey ??
       request.headers.get("idempotency-key")?.trim() ??
       crypto.randomUUID();
     const scopedIdempotencyKey = `withdrawal-hold:${user.id}:${rawKey}`;
 
-    const env = getEnv();
     const bdtAmount = (tokensAmount * env.TOKEN_TO_BDT_RATE).toFixed(2);
 
     const txResult = await prisma.$transaction(

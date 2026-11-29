@@ -29,6 +29,8 @@ const envSchema = z.object({
     .max(50, "PLATFORM_FEE_PERCENT must be between 0 and 50")
     .default(15),
   SIGNUP_BONUS_TOKENS: z.coerce.number().int().min(0).default(500),
+  MIN_WITHDRAWAL_TOKENS: z.coerce.number().int().min(1).default(200),
+  BKASH_MERCHANT_NUMBER: z.string().trim().min(1).default("01XXXXXXXXX"),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

@@ -27,12 +27,26 @@ enum CampaignStatus {
   CANCELLED
 }
 
+enum TaskClaimStatus {
+  APPROVED
+  CLAWED_BACK
+}
+
+enum DepositStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum LedgerEntryType {
   SIGNUP_BONUS
   DEPOSIT
+  DEPOSIT_APPROVED
   CAMPAIGN_LOCK
   CAMPAIGN_REWARD
   CAMPAIGN_REFUND
+  TASK_REWARD
+  TASK_CLAWBACK
   PLATFORM_FEE
   WITHDRAWAL_HOLD
   WITHDRAWAL_COMPLETE
@@ -58,6 +72,8 @@ model User {
   updatedAt       DateTime            @updatedAt
   consents        ConsentRecord[]
   campaigns       Campaign[]
+  taskClaims      TaskClaim[]
+  depositRequests DepositRequest[]
   ledgerEntries   LedgerEntry[]
   withdrawals     WithdrawalRequest[]
 }
@@ -88,8 +104,41 @@ model Campaign {
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   buyer          User               @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  claims         TaskClaim[]
 
   @@index([buyerId])
+  @@index([status, createdAt])
+}
+
+model TaskClaim {
+  id           String          @id @default(uuid())
+  campaignId   String
+  workerId     String
+  socialHandle String
+  proofUrl     String
+  status       TaskClaimStatus @default(APPROVED)
+  createdAt    DateTime        @default(now())
+  campaign     Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  worker       User            @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, workerId])
+  @@index([workerId, createdAt])
+}
+
+model DepositRequest {
+  id              String        @id @default(uuid())
+  userId          String
+  senderBkash     String
+  bkashTrxId      String        @unique
+  bdtAmount       Int
+  tokensRequested Int
+  status          DepositStatus @default(PENDING)
+  adminNote       String?
+  createdAt       DateTime      @default(now())
+  processedAt     DateTime?
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
   @@index([status, createdAt])
 }
 

@@ -122,3 +122,30 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
     },
   });
 }
+
+export async function requireAdminUser(): Promise<
+  | { ok: true; user: AuthenticatedUser }
+  | { ok: false; status: 401 | 403; error: string }
+> {
+  const session = await getSession();
+  if (!session) {
+    return { ok: false, status: 401, error: "Authentication required" };
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: {
+      id: true,
+      phone: true,
+      role: true,
+      availableTokens: true,
+      createdAt: true,
+    },
+  });
+
+  if (!user || user.role !== "ADMIN") {
+    return { ok: false, status: 403, error: "Admin access required" };
+  }
+
+  return { ok: true, user };
+}

@@ -28,6 +28,18 @@ interface CampaignItem {
   createdAt: string;
   buyerPhoneMasked: string;
   isOwner: boolean;
+  hasClaimed?: boolean;
+}
+
+interface DepositItem {
+  id: string;
+  senderBkash: string;
+  bkashTrxId: string;
+  bdtAmount: number;
+  tokensRequested: number;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  adminNote: string | null;
+  createdAt: string;
 }
 
 interface WithdrawalItem {
@@ -44,6 +56,8 @@ interface HubConfig {
   tokenToBdtRate: number;
   platformFeePercent: number;
   signupBonusTokens: number;
+  minWithdrawalTokens: number;
+  bkashMerchantNumber: string;
 }
 
 interface HubDashboardProps {
@@ -56,8 +70,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     tokenToBdtRate: 0.1,
     platformFeePercent: 15,
     signupBonusTokens: 500,
+    minWithdrawalTokens: 200,
+    bkashMerchantNumber: "01XXXXXXXXX",
   });
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
+  const [deposits, setDeposits] = useState<DepositItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [authTab, setAuthTab] = useState<"register" | "login">("register");
@@ -83,9 +100,19 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [rewardTokens, setRewardTokens] = useState(10);
   const [totalTasks, setTotalTasks] = useState(10);
 
+  // Deposit form state
+  const [senderBkash, setSenderBkash] = useState("");
+  const [depositTrxId, setDepositTrxId] = useState("");
+  const [depositBdt, setDepositBdt] = useState(100);
+
   // Withdrawal form state
   const [bkashPhone, setBkashPhone] = useState("");
-  const [withdrawTokens, setWithdrawTokens] = useState(100);
+  const [withdrawTokens, setWithdrawTokens] = useState(200);
+
+  // Per-campaign inline claim form state
+  const [claimInputs, setClaimInputs] = useState<
+    Record<string, { socialHandle: string; proofUrl: string }>
+  >({});
 
   const [submitting, setSubmitting] = useState<string | null>(null);
 
@@ -97,6 +124,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
     let nextUser: UserInfo | null = null;
     let nextConfig: HubConfig | null = null;
+    let nextDeposits: DepositItem[] = [];
     let nextWithdrawals: WithdrawalItem[] = [];
     let nextCampaigns: CampaignItem[] = [];
 
@@ -106,10 +134,17 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       nextConfig = meData.config ?? null;
 
       if (nextUser) {
-        const wdRes = await fetch("/api/withdrawals", { cache: "no-store" });
+        const [wdRes, depRes] = await Promise.all([
+          fetch("/api/withdrawals", { cache: "no-store" }),
+          fetch("/api/deposits", { cache: "no-store" }),
+        ]);
         if (wdRes.ok) {
           const wdData = await wdRes.json();
           nextWithdrawals = wdData.withdrawals ?? [];
+        }
+        if (depRes.ok) {
+          const depData = await depRes.json();
+          nextDeposits = depData.deposits ?? [];
         }
       }
     }
@@ -119,17 +154,29 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       nextCampaigns = campData.campaigns ?? [];
     }
 
-    return { nextUser, nextConfig, nextWithdrawals, nextCampaigns };
+    return {
+      nextUser,
+      nextConfig,
+      nextDeposits,
+      nextWithdrawals,
+      nextCampaigns,
+    };
   }, []);
 
   const loadData = useCallback(async () => {
     try {
-      const { nextUser, nextConfig, nextWithdrawals, nextCampaigns } =
-        await fetchDashboardState();
+      const {
+        nextUser,
+        nextConfig,
+        nextDeposits,
+        nextWithdrawals,
+        nextCampaigns,
+      } = await fetchDashboardState();
       setUser(nextUser);
       if (nextConfig) {
         setConfig(nextConfig);
       }
+      setDeposits(nextDeposits);
       setWithdrawals(nextWithdrawals);
       setCampaigns(nextCampaigns);
     } catch {
@@ -145,15 +192,24 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   useEffect(() => {
     let active = true;
     fetchDashboardState()
-      .then(({ nextUser, nextConfig, nextWithdrawals, nextCampaigns }) => {
-        if (!active) return;
-        setUser(nextUser);
-        if (nextConfig) {
-          setConfig(nextConfig);
+      .then(
+        ({
+          nextUser,
+          nextConfig,
+          nextDeposits,
+          nextWithdrawals,
+          nextCampaigns,
+        }) => {
+          if (!active) return;
+          setUser(nextUser);
+          if (nextConfig) {
+            setConfig(nextConfig);
+          }
+          setDeposits(nextDeposits);
+          setWithdrawals(nextWithdrawals);
+          setCampaigns(nextCampaigns);
         }
-        setWithdrawals(nextWithdrawals);
-        setCampaigns(nextCampaigns);
-      })
+      )
       .catch(() => {
         if (!active) return;
         setBanner({
@@ -170,14 +226,18 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     };
   }, [fetchDashboardState]);
 
-  const basePool = Math.max(0, rewardTokens) * Math.max(0, totalTasks);
-  const estimatedFee = Math.ceil(
-    (basePool * config.platformFeePercent) / 100
-  );
+  const safeReward = Math.max(0, rewardTokens);
+  const safeTasks = Math.max(0, totalTasks);
+  const basePool = safeReward * safeTasks;
+  const perTaskFee = Math.ceil((safeReward * config.platformFeePercent) / 100);
+  const estimatedFee = perTaskFee * safeTasks;
   const estimatedLock = basePool + estimatedFee;
   const estimatedBdt = (
     Math.max(0, withdrawTokens) * config.tokenToBdtRate
   ).toFixed(2);
+  const estimatedDepositTokens = Math.round(
+    Math.max(0, depositBdt) / config.tokenToBdtRate
+  );
 
   async function handleRegister(e: FormEvent) {
     e.preventDefault();
@@ -251,8 +311,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
       setUser(null);
+      setDeposits([]);
       setWithdrawals([]);
       setBanner({ type: "success", text: "Signed out." });
+      await loadData();
     } finally {
       setSubmitting(null);
     }
@@ -296,6 +358,40 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
+  async function handleCreateDeposit(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    setSubmitting("deposit");
+    try {
+      const res = await fetch("/api/deposits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderBkash,
+          bkashTrxId: depositTrxId,
+          bdtAmount: depositBdt,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = data.details?.[0]?.message || data.error;
+        setBanner({
+          type: "error",
+          text: detail || "Deposit submission failed",
+        });
+        return;
+      }
+      setDepositTrxId("");
+      setBanner({
+        type: "success",
+        text: `Deposit request submitted (TrxID ${data.deposit.bkashTrxId}) for ${data.deposit.tokensRequested} tokens.`,
+      });
+      await loadData();
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
   async function handleCreateWithdrawal(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
@@ -331,6 +427,48 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
+  async function handleCompleteTask(e: FormEvent, campaignId: string) {
+    e.preventDefault();
+    setBanner(null);
+    const inputs = claimInputs[campaignId] ?? {
+      socialHandle: "",
+      proofUrl: "",
+    };
+    setSubmitting(`claim:${campaignId}`);
+    try {
+      const res = await fetch("/api/tasks/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId,
+          socialHandle: inputs.socialHandle,
+          proofUrl: inputs.proofUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = data.details?.[0]?.message || data.error;
+        setBanner({
+          type: "error",
+          text: detail || "Task claim failed",
+        });
+        return;
+      }
+      setClaimInputs((prev) => {
+        const copy = { ...prev };
+        delete copy[campaignId];
+        return copy;
+      });
+      setBanner({
+        type: "success",
+        text: `Task verified! New balance: ${data.availableTokens.toLocaleString()} tokens.`,
+      });
+      await loadData();
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur">
@@ -349,13 +487,22 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/terms"
               className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
             >
               Terms &amp; Risk ({riskDisclosure.version})
             </Link>
+
+            {user?.role === "ADMIN" && (
+              <Link
+                href="/admin"
+                className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+              >
+                Admin Panel
+              </Link>
+            )}
 
             {user ? (
               <div className="flex items-center gap-3">
@@ -398,8 +545,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Left column: Auth or Wallet Summary */}
+        {/* Top Grid: Auth/Wallet, Create Campaign, Buy Tokens via bKash, bKash Withdrawal */}
+        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+          {/* Column 1: Auth or Wallet Summary */}
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             {!user ? (
               <div>
@@ -600,7 +748,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
             )}
           </section>
 
-          {/* Middle column: Campaign Creation */}
+          {/* Column 2: Create Campaign */}
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">
@@ -678,7 +826,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                   <span>{basePool.toLocaleString()} tokens</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Platform Fee:</span>
+                  <span className="text-slate-400">
+                    Platform Fee ({perTaskFee}/task):
+                  </span>
                   <span>{estimatedFee.toLocaleString()} tokens</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-800 pt-1 font-semibold text-white">
@@ -703,14 +853,102 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
             </form>
           </section>
 
-          {/* Right column: bKash Withdrawal */}
+          {/* Column 3: Buy Tokens via bKash */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-white">
+                Buy Tokens via bKash
+              </h2>
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                Top-up
+              </span>
+            </div>
+
+            <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-slate-300">
+              <p className="text-slate-400">Send Money to bKash Number:</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-emerald-300">
+                {config.bkashMerchantNumber}
+              </p>
+            </div>
+
+            <form onSubmit={handleCreateDeposit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-300">
+                  Sender bKash Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  placeholder="01712345678"
+                  value={senderBkash}
+                  onChange={(e) => setSenderBkash(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300">
+                  bKash TrxID
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  maxLength={20}
+                  placeholder="8N7A6B5C4D"
+                  value={depositTrxId}
+                  onChange={(e) => setDepositTrxId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm uppercase text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300">
+                  Amount Sent (BDT)
+                </label>
+                <input
+                  type="number"
+                  min={50}
+                  max={50000}
+                  step={1}
+                  required
+                  value={depositBdt}
+                  onChange={(e) => setDepositBdt(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
+                <div className="flex justify-between font-semibold text-white">
+                  <span className="text-slate-400">Tokens Credited:</span>
+                  <span className="text-emerald-300">
+                    {estimatedDepositTokens.toLocaleString()} tokens
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={!user || submitting === "deposit"}
+                className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {!user
+                  ? "Sign in to Submit TrxID"
+                  : submitting === "deposit"
+                    ? "Submitting Deposit..."
+                    : "Submit bKash Deposit"}
+              </button>
+            </form>
+          </section>
+
+          {/* Column 4: bKash Withdrawal */}
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">
                 bKash Withdrawal
               </h2>
               <span className="rounded-full bg-pink-500/15 px-2.5 py-0.5 text-xs font-medium text-pink-300">
-                Min 100 tokens
+                Min {config.minWithdrawalTokens} tokens
               </span>
             </div>
 
@@ -735,7 +973,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                 </label>
                 <input
                   type="number"
-                  min={100}
+                  min={config.minWithdrawalTokens}
                   max={1000000}
                   step={1}
                   required
@@ -771,98 +1009,243 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           </section>
         </div>
 
-        {/* Bottom grid: Active Campaigns & Withdrawal Requests */}
+        {/* Bottom grid: Active Campaigns (with Complete & Earn) + User Deposits & Withdrawals */}
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <h2 className="text-base font-semibold text-white">
-              Active Campaigns ({campaigns.length})
+              Campaign Marketplace ({campaigns.length})
             </h2>
             {campaigns.length === 0 ? (
               <p className="mt-4 text-sm text-slate-400">
                 No campaigns launched yet.
               </p>
             ) : (
-              <div className="mt-4 space-y-3">
-                {campaigns.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-indigo-500/20 px-2 py-0.5 font-semibold text-indigo-300">
-                          {c.actionType}
-                        </span>
-                        <span className="text-slate-400">
-                          {c.completedTasks}/{c.totalTasks} tasks
-                        </span>
-                        {c.isOwner && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                            Yours
-                          </span>
-                        )}
+              <div className="mt-4 space-y-4">
+                {campaigns.map((c) => {
+                  const canClaim =
+                    Boolean(user) &&
+                    c.status === "ACTIVE" &&
+                    c.completedTasks < c.totalTasks &&
+                    !c.isOwner &&
+                    !c.hasClaimed;
+                  const claimValue = claimInputs[c.id] ?? {
+                    socialHandle: "",
+                    proofUrl: "",
+                  };
+
+                  return (
+                    <div
+                      key={c.id}
+                      className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-indigo-500/20 px-2 py-0.5 font-semibold text-indigo-300">
+                              {c.actionType}
+                            </span>
+                            <span className="text-slate-400">
+                              {c.completedTasks}/{c.totalTasks} tasks
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                c.status === "ACTIVE"
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {c.status}
+                            </span>
+                            {c.isOwner && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                Your Campaign
+                              </span>
+                            )}
+                            {c.hasClaimed && (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                Completed by You
+                              </span>
+                            )}
+                          </div>
+                          <a
+                            href={c.targetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 block truncate text-sky-300 hover:underline"
+                          >
+                            {c.targetUrl}
+                          </a>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-semibold text-emerald-300">
+                            +{c.rewardTokens} / task
+                          </p>
+                          <p className="text-slate-500">
+                            Locked: {c.lockedTokens}
+                          </p>
+                        </div>
                       </div>
-                      <p className="mt-1.5 truncate text-slate-200">
-                        {c.targetUrl}
-                      </p>
+
+                      {canClaim && (
+                        <form
+                          onSubmit={(e) => handleCompleteTask(e, c.id)}
+                          className="grid gap-2 border-t border-slate-800 pt-3 sm:grid-cols-5"
+                        >
+                          <input
+                            type="text"
+                            required
+                            minLength={2}
+                            placeholder="@your_handle"
+                            value={claimValue.socialHandle}
+                            onChange={(e) =>
+                              setClaimInputs((prev) => ({
+                                ...prev,
+                                [c.id]: {
+                                  ...claimValue,
+                                  socialHandle: e.target.value,
+                                },
+                              }))
+                            }
+                            className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                          <input
+                            type="url"
+                            required
+                            placeholder="https://proof-link..."
+                            value={claimValue.proofUrl}
+                            onChange={(e) =>
+                              setClaimInputs((prev) => ({
+                                ...prev,
+                                [c.id]: {
+                                  ...claimValue,
+                                  proofUrl: e.target.value,
+                                },
+                              }))
+                            }
+                            className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={submitting === `claim:${c.id}`}
+                            className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                          >
+                            {submitting === `claim:${c.id}`
+                              ? "Verifying..."
+                              : "Complete & Earn"}
+                          </button>
+                        </form>
+                      )}
                     </div>
-                    <div className="text-right">
-                      <p className="font-semibold text-emerald-300">
-                        +{c.rewardTokens} / task
-                      </p>
-                      <p className="text-slate-500">
-                        Locked: {c.lockedTokens}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-            <h2 className="text-base font-semibold text-white">
-              Your bKash Withdrawals ({withdrawals.length})
-            </h2>
-            {!user ? (
-              <p className="mt-4 text-sm text-slate-400">
-                Sign in to view your withdrawal ledger.
-              </p>
-            ) : withdrawals.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-400">
-                No withdrawal requests submitted yet.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-3">
-                {withdrawals.map((w) => (
-                  <div
-                    key={w.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-white">
-                        {w.bkashPhone}
-                      </p>
-                      <p className="mt-1 text-slate-400">
-                        {w.tokensAmount.toLocaleString()} tokens →{" "}
-                        {w.bdtAmount} BDT
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-medium text-amber-300">
-                        {w.status}
-                      </span>
-                      {w.bkashTrxId && (
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          TrxID: {w.bkashTrxId}
+          <div className="space-y-6">
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-base font-semibold text-white">
+                Your bKash Deposits ({deposits.length})
+              </h2>
+              {!user ? (
+                <p className="mt-4 text-sm text-slate-400">
+                  Sign in to view your token top-up history.
+                </p>
+              ) : deposits.length === 0 ? (
+                <p className="mt-4 text-sm text-slate-400">
+                  No bKash deposit requests submitted yet.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {deposits.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
+                    >
+                      <div>
+                        <p className="font-mono font-semibold text-white">
+                          TrxID: {d.bkashTrxId}
                         </p>
-                      )}
+                        <p className="mt-1 text-slate-400">
+                          {d.bdtAmount} BDT →{" "}
+                          {d.tokensRequested.toLocaleString()} tokens (from{" "}
+                          {d.senderBkash})
+                        </p>
+                        {d.adminNote && (
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Note: {d.adminNote}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-medium ${
+                          d.status === "PENDING"
+                            ? "bg-amber-500/15 text-amber-300"
+                            : d.status === "APPROVED"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-rose-500/15 text-rose-300"
+                        }`}
+                      >
+                        {d.status}
+                      </span>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-base font-semibold text-white">
+                Your bKash Withdrawals ({withdrawals.length})
+              </h2>
+              {!user ? (
+                <p className="mt-4 text-sm text-slate-400">
+                  Sign in to view your withdrawal ledger.
+                </p>
+              ) : withdrawals.length === 0 ? (
+                <p className="mt-4 text-sm text-slate-400">
+                  No withdrawal requests submitted yet.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {withdrawals.map((w) => (
+                    <div
+                      key={w.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-white">
+                          {w.bkashPhone}
+                        </p>
+                        <p className="mt-1 text-slate-400">
+                          {w.tokensAmount.toLocaleString()} tokens →{" "}
+                          {w.bdtAmount} BDT
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-medium ${
+                            w.status === "PENDING"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : w.status === "COMPLETED"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          {w.status}
+                        </span>
+                        {w.bkashTrxId && (
+                          <p className="mt-1 font-mono text-[11px] text-slate-500">
+                            TrxID: {w.bkashTrxId}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
         </div>
       </main>
     </div>

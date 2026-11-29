@@ -27,6 +27,12 @@ export async function GET() {
         buyer: {
           select: { phone: true },
         },
+        claims: session
+          ? {
+              where: { workerId: session.userId },
+              select: { id: true, status: true },
+            }
+          : false,
       },
     });
 
@@ -45,6 +51,7 @@ export async function GET() {
           createdAt: c.createdAt,
           buyerPhoneMasked: maskPhone(c.buyer.phone),
           isOwner: session?.userId === c.buyerId,
+          hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
         })),
         config: {
           platformFeePercent: env.PLATFORM_FEE_PERCENT,
@@ -95,9 +102,8 @@ export async function POST(request: NextRequest) {
     const scopedIdempotencyKey = `campaign-lock:${user.id}:${rawKey}`;
 
     const env = getEnv();
-    const basePool = rewardTokens * totalTasks;
-    const feeTokens = Math.ceil((basePool * env.PLATFORM_FEE_PERCENT) / 100);
-    const lockedTokens = basePool + feeTokens;
+    const feeTokens = Math.ceil((rewardTokens * env.PLATFORM_FEE_PERCENT) / 100);
+    const lockedTokens = (rewardTokens + feeTokens) * totalTasks;
 
     const txResult = await prisma.$transaction(
       async (tx) => {
