@@ -30,6 +30,69 @@ export const httpUrlSchema = z
     "URL must use http:// or https://"
   );
 
+export const directPostUrlSchema = z
+  .string()
+  .trim()
+  .url("Must be a valid URL")
+  .refine((val) => {
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol !== "https:") return false;
+      const hasPath = parsed.pathname.replace(/\/+$/, "").length > 0;
+      const hasQuery = parsed.search.length > 1;
+      return hasPath || hasQuery;
+    } catch {
+      return false;
+    }
+  }, "Must be a direct https:// post URL (not a bare homepage)");
+
+export type DetectedPlatform =
+  | "FACEBOOK"
+  | "INSTAGRAM"
+  | "X"
+  | "YOUTUBE"
+  | "TIKTOK"
+  | "OTHER";
+
+export function detectPlatformFromUrl(rawUrl: string): DetectedPlatform {
+  try {
+    const { hostname } = new URL(rawUrl.trim());
+    const host = hostname.toLowerCase().replace(/^(www|m|mobile)\./, "");
+    if (
+      host === "facebook.com" ||
+      host.endsWith(".facebook.com") ||
+      host === "fb.watch" ||
+      host === "fb.com"
+    ) {
+      return "FACEBOOK";
+    }
+    if (host === "instagram.com" || host.endsWith(".instagram.com")) {
+      return "INSTAGRAM";
+    }
+    if (
+      host === "x.com" ||
+      host.endsWith(".x.com") ||
+      host === "twitter.com" ||
+      host.endsWith(".twitter.com")
+    ) {
+      return "X";
+    }
+    if (
+      host === "youtube.com" ||
+      host.endsWith(".youtube.com") ||
+      host === "youtu.be"
+    ) {
+      return "YOUTUBE";
+    }
+    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+      return "TIKTOK";
+    }
+    return "OTHER";
+  } catch {
+    return "OTHER";
+  }
+}
+
 export const optionalHttpsUrlSchema = z
   .string()
   .trim()
@@ -133,9 +196,22 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-export const createCampaignSchema = z.object({
-  actionType: z.enum(["FOLLOW", "LIKE", "COMMENT"]),
-  targetUrl: httpUrlSchema,
+const rawCreateCampaignSchema = z.object({
+  creatorHandle: z
+    .string()
+    .trim()
+    .min(2, "Creator handle must be at least 2 characters")
+    .max(60, "Creator handle must be at most 60 characters"),
+  actionType: z.enum(["LIKE", "COMMENT", "SHARE"]),
+  targetUrl: directPostUrlSchema,
+  description: z
+    .string()
+    .trim()
+    .min(10, "Task instructions must be at least 10 characters")
+    .max(300, "Task instructions must be at most 300 characters"),
+  platform: z
+    .enum(["FACEBOOK", "INSTAGRAM", "X", "YOUTUBE", "TIKTOK", "OTHER"])
+    .optional(),
   rewardTokens: z.coerce
     .number()
     .int("Reward tokens must be a whole number")
@@ -148,6 +224,16 @@ export const createCampaignSchema = z.object({
     .max(100000, "Total tasks cannot exceed 100,000"),
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
+
+export const createCampaignSchema = z.preprocess((input) => {
+  if (!input || typeof input !== "object") return input;
+  const obj = input as Record<string, unknown>;
+  return {
+    ...obj,
+    targetUrl: obj.targetUrl ?? obj.postUrl,
+    actionType: obj.actionType ?? obj.engagementType,
+  };
+}, rawCreateCampaignSchema);
 
 export const createWithdrawalSchema = z.object({
   bkashPhone: bdPhoneSchema,

@@ -18,6 +18,7 @@ enum CampaignActionType {
   FOLLOW
   LIKE
   COMMENT
+  SHARE
 }
 
 enum CampaignStatus {
@@ -125,8 +126,11 @@ model ConsentRecord {
 model Campaign {
   id             String             @id @default(uuid())
   buyerId        String
+  creatorHandle  String             @default("")
+  platform       String             @default("SOCIAL")
   actionType     CampaignActionType
   targetUrl      String
+  description    String             @default("")
   rewardTokens   Int
   feeTokens      Int
   totalTasks     Int

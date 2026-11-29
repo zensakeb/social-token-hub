@@ -4,9 +4,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { RiskDisclosureDocument } from "@/lib/compliance/risk-disclosure";
+import {
+  detectPlatformFromUrl,
+  type DetectedPlatform,
+} from "@/lib/validation";
 
 type UserRole = "USER" | "BUYER" | "ADMIN";
-type ActionType = "FOLLOW" | "LIKE" | "COMMENT";
+type ActionType = "FOLLOW" | "LIKE" | "COMMENT" | "SHARE";
+type PromotionActionType = "LIKE" | "COMMENT" | "SHARE";
 type OtpPurpose = "DEPOSIT" | "WITHDRAWAL";
 type WorkspaceTab = "earn" | "promote" | "wallet";
 type HistoryTab = "deposits" | "withdrawals";
@@ -38,8 +43,11 @@ interface UserInfo {
 
 interface CampaignItem {
   id: string;
+  creatorHandle: string;
+  platform: string;
   actionType: ActionType;
   targetUrl: string;
+  description: string;
   rewardTokens: number;
   feeTokens: number;
   totalTasks: number;
@@ -103,7 +111,44 @@ const ACTION_BADGE_STYLES: Record<ActionType, string> = {
   FOLLOW: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
   LIKE: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
   COMMENT: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  SHARE: "bg-sky-50 text-sky-700 ring-sky-600/20",
 };
+
+const PLATFORM_LABELS: Record<DetectedPlatform | "SOCIAL", string> = {
+  FACEBOOK: "Facebook",
+  INSTAGRAM: "Instagram",
+  X: "X",
+  YOUTUBE: "YouTube",
+  TIKTOK: "TikTok",
+  OTHER: "Social",
+  SOCIAL: "Social",
+};
+
+const ENGAGEMENT_OPTIONS: Array<{
+  type: PromotionActionType;
+  label: string;
+  hint: string;
+  icon: string;
+}> = [
+  {
+    type: "LIKE",
+    label: "Like",
+    hint: "Heart or thumbs-up the post",
+    icon: "♥",
+  },
+  {
+    type: "COMMENT",
+    label: "Comment",
+    hint: "Write a genuine reply",
+    icon: "💬",
+  },
+  {
+    type: "SHARE",
+    label: "Share",
+    hint: "Repost or share publicly",
+    icon: "↗",
+  },
+];
 
 const SOCIAL_PLATFORMS: Array<{
   key: keyof SocialHandles;
@@ -227,8 +272,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [editHandles, setEditHandles] = useState<SocialHandles>({});
 
   // Campaign form state
-  const [actionType, setActionType] = useState<ActionType>("FOLLOW");
+  const [creatorHandle, setCreatorHandle] = useState("");
+  const [actionType, setActionType] = useState<PromotionActionType>("LIKE");
   const [targetUrl, setTargetUrl] = useState("");
+  const [description, setDescription] = useState("");
   const [rewardTokens, setRewardTokens] = useState(10);
   const [totalTasks, setTotalTasks] = useState(10);
 
@@ -271,6 +318,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     if (u.bkashNumber) {
       setSenderBkash((prev) => prev || u.bkashNumber || "");
       setBkashPhone((prev) => prev || u.bkashNumber || "");
+    }
+
+    const defaultHandle = getDefaultSocialHandle(u.socialHandles);
+    if (defaultHandle) {
+      setCreatorHandle((prev) => prev || defaultHandle);
     }
   }, []);
 
@@ -586,6 +638,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     setBanner(null);
     setSubmitting("campaign");
     try {
+      const detectedPlatform = detectPlatformFromUrl(targetUrl);
       const res = await fetch("/api/campaigns", {
         method: "POST",
         headers: {
@@ -593,8 +646,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
+          creatorHandle,
+          platform: detectedPlatform,
           actionType,
           targetUrl,
+          description,
           rewardTokens,
           totalTasks,
         }),
@@ -609,9 +665,10 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         return;
       }
       setTargetUrl("");
+      setDescription("");
       setBanner({
         type: "success",
-        text: `Campaign created (${data.campaign.actionType}). Locked ${data.campaign.lockedTokens} tokens.`,
+        text: `Campaign created (${data.campaign.platform} • ${data.campaign.actionType}). Locked ${data.campaign.lockedTokens} tokens.`,
       });
       await loadData();
       setActiveTab("earn");
@@ -1339,7 +1396,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                                 <span
                                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset ${ACTION_BADGE_STYLES[c.actionType]}`}
                                 >
-                                  {c.actionType}
+                                  {c.platform || "SOCIAL"} • {c.actionType}
                                 </span>
                                 <span
                                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -1367,24 +1424,31 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                               </span>
                             </div>
 
-                            <div className="space-y-1.5">
-                              <p className="truncate text-xs text-slate-500">
-                                Target URL
-                              </p>
-                              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2">
-                                <span className="truncate text-xs font-medium text-slate-700">
-                                  {c.targetUrl}
-                                </span>
-                                <a
-                                  href={c.targetUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-600 transition hover:border-indigo-200 hover:bg-indigo-50"
-                                >
-                                  Open Link ↗
-                                </a>
-                              </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="text-slate-500">
+                                Posted by{" "}
+                                <strong className="font-semibold text-slate-800">
+                                  {c.creatorHandle || c.buyerPhoneMasked}
+                                </strong>
+                              </span>
+                              <a
+                                href={c.targetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                              >
+                                Open Post ↗
+                              </a>
                             </div>
+
+                            {c.description && (
+                              <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700">
+                                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  Task Instructions
+                                </p>
+                                <p>{c.description}</p>
+                              </div>
+                            )}
 
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-xs">
@@ -1522,78 +1586,198 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
                   <form
                     onSubmit={handleCreateCampaign}
-                    className="mt-6 space-y-5"
+                    className="mt-6 space-y-6"
                   >
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Engagement Action
+                    {/* Step 1: Your Social Media Handle */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
+                          1
+                        </span>
+                        Your Social Media Handle
                       </label>
-                      <div className="mt-2 grid grid-cols-3 gap-2">
-                        {(["FOLLOW", "LIKE", "COMMENT"] as const).map(
-                          (type) => (
-                            <button
-                              key={type}
-                              type="button"
-                              onClick={() => setActionType(type)}
-                              className={`rounded-xl border py-2.5 text-xs font-bold transition ${
-                                actionType === type
-                                  ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                              }`}
-                            >
-                              {type}
-                            </button>
-                          )
-                        )}
-                      </div>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={60}
+                        placeholder="@brandpage or page name"
+                        value={creatorHandle}
+                        onChange={(e) => setCreatorHandle(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                      {user.socialHandles && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[11px] text-slate-500">
+                            Quick fill:
+                          </span>
+                          {SOCIAL_PLATFORMS.map((p) => {
+                            const saved = user.socialHandles?.[p.key]?.trim();
+                            if (!saved) return null;
+                            return (
+                              <button
+                                key={p.key}
+                                type="button"
+                                onClick={() => setCreatorHandle(saved)}
+                                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                              >
+                                {p.tag}: {saved}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Target Social URL
-                      </label>
+                    {/* Step 2: Exact Post Link */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
+                            2
+                          </span>
+                          Exact Post Link
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {targetUrl.trim() && (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                              {PLATFORM_LABELS[detectPlatformFromUrl(targetUrl)]}
+                            </span>
+                          )}
+                          {targetUrl.trim().startsWith("https://") && (
+                            <a
+                              href={targetUrl.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                            >
+                              Test Link ↗
+                            </a>
+                          )}
+                        </div>
+                      </div>
                       <input
                         type="url"
                         required
-                        placeholder="https://instagram.com/yourhandle"
+                        placeholder="https://www.instagram.com/p/..."
                         value={targetUrl}
                         onChange={(e) => setTargetUrl(e.target.value)}
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Reward per Task (Tokens)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100000}
-                          required
-                          value={rewardTokens}
-                          onChange={(e) =>
-                            setRewardTokens(Number(e.target.value))
-                          }
-                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                        />
+                    {/* Step 3: Engagement Type Needed */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
+                          3
+                        </span>
+                        Engagement Type Needed
+                      </label>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        {ENGAGEMENT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.type}
+                            type="button"
+                            onClick={() => setActionType(opt.type)}
+                            className={`rounded-xl border p-3 text-left transition ${
+                              actionType === opt.type
+                                ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                                : "border-slate-200 bg-slate-50/70 hover:bg-slate-100"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm">{opt.icon}</span>
+                              <span
+                                className={`text-xs font-bold ${
+                                  actionType === opt.type
+                                    ? "text-indigo-700"
+                                    : "text-slate-900"
+                                }`}
+                              >
+                                {opt.label}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              {opt.hint}
+                            </p>
+                          </button>
+                        ))}
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Total Tasks
+                    </div>
+
+                    {/* Step 4: Clear Task Description */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
+                            4
+                          </span>
+                          Clear Task Description
                         </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100000}
-                          required
-                          value={totalTasks}
-                          onChange={(e) =>
-                            setTotalTasks(Number(e.target.value))
-                          }
-                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                        />
+                        <span
+                          className={`text-[11px] font-medium ${
+                            description.trim().length < 10
+                              ? "text-amber-600"
+                              : "text-emerald-600"
+                          }`}
+                        >
+                          {description.length}/300 chars
+                        </span>
+                      </div>
+                      <textarea
+                        required
+                        rows={3}
+                        minLength={10}
+                        maxLength={300}
+                        placeholder="Example: Like this post and comment 1 honest sentence about our new sneakers. Do not unlike."
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                    </div>
+
+                    {/* Step 5: Budget & Task Count */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
+                          5
+                        </span>
+                        Budget &amp; Task Count
+                      </label>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600">
+                            Tokens per Task
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            required
+                            value={rewardTokens}
+                            onChange={(e) =>
+                              setRewardTokens(Number(e.target.value))
+                            }
+                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600">
+                            Total Tasks
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            required
+                            value={totalTasks}
+                            onChange={(e) =>
+                              setTotalTasks(Number(e.target.value))
+                            }
+                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                        </div>
                       </div>
                     </div>
 

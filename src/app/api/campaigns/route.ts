@@ -7,7 +7,10 @@ import {
   InsufficientBalanceError,
   executeLedgerEntry,
 } from "@/lib/ledger";
-import { createCampaignSchema } from "@/lib/validation";
+import {
+  createCampaignSchema,
+  detectPlatformFromUrl,
+} from "@/lib/validation";
 
 function maskIdentifier(phone: string | null, email: string): string {
   if (phone && phone.length >= 7) {
@@ -45,8 +48,11 @@ export async function GET() {
       {
         campaigns: campaigns.map((c) => ({
           id: c.id,
+          creatorHandle: c.creatorHandle,
+          platform: c.platform,
           actionType: c.actionType,
           targetUrl: c.targetUrl,
+          description: c.description,
           rewardTokens: c.rewardTokens,
           feeTokens: c.feeTokens,
           totalTasks: c.totalTasks,
@@ -114,7 +120,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { actionType, targetUrl, rewardTokens, totalTasks } = parsed.data;
+    const {
+      creatorHandle,
+      actionType,
+      targetUrl,
+      description,
+      platform: requestedPlatform,
+      rewardTokens,
+      totalTasks,
+    } = parsed.data;
+    const detected = detectPlatformFromUrl(targetUrl);
+    const platform =
+      detected !== "OTHER" ? detected : requestedPlatform ?? "OTHER";
+
     const rawKey =
       parsed.data.idempotencyKey ??
       request.headers.get("idempotency-key")?.trim() ??
@@ -153,8 +171,11 @@ export async function POST(request: NextRequest) {
           referenceType: "CAMPAIGN",
           referenceId: campaignId,
           metadata: {
+            creatorHandle,
+            platform,
             actionType,
             targetUrl,
+            description,
             rewardTokens,
             feeTokens,
             totalTasks,
@@ -165,8 +186,11 @@ export async function POST(request: NextRequest) {
           data: {
             id: campaignId,
             buyerId: user.id,
+            creatorHandle,
+            platform,
             actionType,
             targetUrl,
+            description,
             rewardTokens,
             feeTokens,
             totalTasks,
