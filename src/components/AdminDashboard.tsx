@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { IdleLogoutGuard } from "@/components/IdleLogoutGuard";
 
 type AdminTab = "deposits" | "withdrawals" | "claims";
 
@@ -57,6 +59,7 @@ interface AdminDashboardProps {
 }
 
 export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>("deposits");
   const [deposits, setDeposits] = useState<AdminDepositItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawalItem[]>([]);
@@ -241,6 +244,11 @@ export function AdminDashboard({ adminPhone }: AdminDashboardProps) {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      <IdleLogoutGuard
+        onIdleLogout={() => {
+          router.push("/?reason=idle_logout");
+        }}
+      />
       <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">

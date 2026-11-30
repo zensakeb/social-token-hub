@@ -13,6 +13,10 @@ import {
   calculateWithdrawalBreakdown,
 } from "@/lib/economics";
 import { detectPlatformFromUrl } from "@/lib/validation";
+import {
+  IdleLogoutGuard,
+  clearIdleSessionStorage,
+} from "@/components/IdleLogoutGuard";
 
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT" | "SHARE";
@@ -766,10 +770,12 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
   useEffect(() => {
     let active = true;
-    const authErrCode =
+    const searchParams =
       typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("authError")
+        ? new URLSearchParams(window.location.search)
         : null;
+    const authErrCode = searchParams?.get("authError") ?? null;
+    const idleReason = searchParams?.get("reason") ?? null;
 
     fetchDashboardState()
       .then(
@@ -797,6 +803,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
               text:
                 AUTH_ERROR_MESSAGES[authErrCode] ??
                 "Google authentication failed.",
+            });
+          } else if (idleReason === "idle_logout" && !nextUser) {
+            setBanner({
+              type: "error",
+              text: "You were logged out due to 5 minutes of inactivity.",
             });
           }
         }
@@ -1000,10 +1011,25 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
     }
   }
 
+  const handleIdleLogout = useCallback(async () => {
+    clearIdleSessionStorage();
+    setUser(null);
+    setDeposits([]);
+    setWithdrawals([]);
+    setOpenClaimId(null);
+    setProfileModalOpen(false);
+    setBanner({
+      type: "error",
+      text: "You were logged out due to 5 minutes of inactivity.",
+    });
+    await loadData();
+  }, [loadData]);
+
   async function handleLogout() {
     setBanner(null);
     setSubmitting("logout");
     try {
+      clearIdleSessionStorage();
       await fetch("/api/auth/logout", { method: "POST" });
       setUser(null);
       setDeposits([]);
@@ -1278,6 +1304,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      {user && <IdleLogoutGuard onIdleLogout={handleIdleLogout} />}
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">

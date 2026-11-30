@@ -57,7 +57,7 @@ export async function GET() {
   await connection();
   try {
     const env = getEnv();
-    const session = await getSession();
+    const session = await getSession({ refresh: true });
 
     const campaigns = await prisma.campaign.findMany({
       orderBy: { createdAt: "desc" },
@@ -123,7 +123,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ refresh: true });
     if (!user) {
       return NextResponse.json(
         { error: "Authentication required" },

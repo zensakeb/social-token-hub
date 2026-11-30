@@ -24,7 +24,7 @@ class TaskClaimRuleError extends Error {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSession();
+    const session = await getSession({ refresh: true });
     if (!session) {
       return NextResponse.json(
         { error: "Authentication required" },

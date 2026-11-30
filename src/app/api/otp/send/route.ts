@@ -13,7 +13,7 @@ const OTP_COOLDOWN_MS = 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ refresh: true });
     if (!user) {
       return NextResponse.json(
         { error: "Authentication required" },

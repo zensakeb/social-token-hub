@@ -9,7 +9,7 @@ import { createDepositSchema } from "@/lib/validation";
 export async function GET() {
   await connection();
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ refresh: true });
     if (!user) {
       return NextResponse.json(
         { error: "Authentication required" },
@@ -49,7 +49,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ refresh: true });
     if (!user) {
       return NextResponse.json(
         { error: "Authentication required" },

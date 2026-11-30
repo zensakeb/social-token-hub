@@ -6,7 +6,7 @@ import { profileUpdateSchema } from "@/lib/validation";
 
 export async function PATCH(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ refresh: true });
     if (!user) {
       return NextResponse.json(
         { error: "Authentication required" },

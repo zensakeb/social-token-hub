@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 
 export const SESSION_COOKIE_NAME = "sth_session";
 export const OAUTH_STATE_COOKIE_NAME = "oauth_state";
-const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const IDLE_TIMEOUT_SECONDS = 5 * 60; // 300 seconds (5 minutes)
 
 export interface SessionPayload {
   userId: string;
@@ -86,7 +86,7 @@ export async function signSessionToken(
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.userId)
     .setIssuedAt()
-    .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
+    .setExpirationTime("5m")
     .sign(getJwtSecretBytes());
 }
 
@@ -99,6 +99,8 @@ export async function verifySessionToken(
     });
 
     if (
+      typeof payload.exp !== "number" ||
+      payload.exp * 1000 <= Date.now() ||
       typeof payload.sub !== "string" ||
       typeof payload.role !== "string" ||
       !["USER", "BUYER", "ADMIN"].includes(payload.role) ||
@@ -130,7 +132,7 @@ export async function setSessionCookie(token: string): Promise<void> {
     secure: shouldUseSecureCookie(),
     sameSite: "lax",
     path: "/",
-    maxAge: SESSION_DURATION_SECONDS,
+    maxAge: IDLE_TIMEOUT_SECONDS,
   });
 }
 
@@ -139,17 +141,33 @@ export async function clearSessionCookie(): Promise<void> {
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export async function getSession(options?: {
+  refresh?: boolean;
+}): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) {
     return null;
   }
-  return verifySessionToken(token);
+  const session = await verifySessionToken(token);
+  if (!session) {
+    return null;
+  }
+  if (options?.refresh) {
+    const freshToken = await signSessionToken(session);
+    await setSessionCookie(freshToken);
+  }
+  return session;
 }
 
-export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const session = await getSession();
+export async function refreshSessionIfActive(): Promise<SessionPayload | null> {
+  return getSession({ refresh: true });
+}
+
+export async function getCurrentUser(options?: {
+  refresh?: boolean;
+}): Promise<AuthenticatedUser | null> {
+  const session = await getSession(options);
   if (!session) {
     return null;
   }
@@ -164,7 +182,7 @@ export async function requireAdminUser(): Promise<
   | { ok: true; user: AuthenticatedUser }
   | { ok: false; status: 401 | 403; error: string }
 > {
-  const session = await getSession();
+  const session = await getSession({ refresh: true });
   if (!session) {
     return { ok: false, status: 401, error: "Authentication required" };
   }

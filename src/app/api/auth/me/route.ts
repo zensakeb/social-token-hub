@@ -11,7 +11,7 @@ import { getEnv } from "@/lib/env";
 export async function GET() {
   await connection();
   const env = getEnv();
-  const user = await getCurrentUser();
+  const user = await getCurrentUser({ refresh: true });
 
   return NextResponse.json(
     {
