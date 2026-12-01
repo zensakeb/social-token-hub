@@ -1,5 +1,6 @@
 import { NextResponse, connection } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import {
   CAMPAIGN_FEE_CAP_TOKENS,
   CAMPAIGN_FEE_PERCENT,
@@ -11,7 +12,25 @@ import { getEnv } from "@/lib/env";
 export async function GET() {
   await connection();
   const env = getEnv();
-  const user = await getCurrentUser({ refresh: true });
+  const user = await getCurrentUser();
+
+  let registerOtpVerified = false;
+  if (user) {
+    if (user.profileCompleted && user.hasAcceptedLatestTerms) {
+      registerOtpVerified = true;
+    } else {
+      const consumedRegisterOtp = await prisma.emailOtpChallenge.findFirst({
+        where: {
+          userId: user.id,
+          purpose: "REGISTER",
+          consumedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      registerOtpVerified =
+        user.hasAcceptedLatestTerms && consumedRegisterOtp !== null;
+    }
+  }
 
   return NextResponse.json(
     {
@@ -29,6 +48,7 @@ export async function GET() {
             availableTokens: user.availableTokens,
             profileCompleted: user.profileCompleted,
             hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
+            registerOtpVerified,
             isSuspended: user.isSuspended,
             createdAt: user.createdAt,
           }
@@ -43,6 +63,11 @@ export async function GET() {
         bkashMerchantNumber: env.BKASH_MERCHANT_NUMBER,
       },
     },
-    { status: 200 }
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    }
   );
 }

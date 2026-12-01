@@ -1,11 +1,43 @@
 import crypto from "node:crypto";
-import { NextResponse, connection } from "next/server";
+import { NextRequest, NextResponse, connection } from "next/server";
 import { cookies } from "next/headers";
 import { getEnv } from "@/lib/env";
 import { OAUTH_STATE_COOKIE_NAME, shouldUseSecureCookie } from "@/lib/auth";
+import {
+  enforceRateLimit,
+  extractRateLimitIpBucket,
+  rateLimitExceededResponse,
+  rateLimitUnavailableResponse,
+} from "@/lib/rate-limit";
 
-export async function GET() {
+const OAUTH_INIT_IP_LIMIT = 60;
+const OAUTH_INIT_IP_WINDOW_MS = 15 * 60 * 1000;
+
+export async function GET(request: NextRequest) {
   await connection();
+
+  const ipBucket = extractRateLimitIpBucket(request);
+  if (!ipBucket) {
+    return rateLimitUnavailableResponse();
+  }
+
+  const rateLimit = await enforceRateLimit({
+    rules: [
+      {
+        mode: "sliding",
+        scope: "oauth_init:ip",
+        identifier: ipBucket,
+        limit: OAUTH_INIT_IP_LIMIT,
+        windowMs: OAUTH_INIT_IP_WINDOW_MS,
+      },
+    ],
+    onBackendError: "fail-open",
+  });
+
+  if (rateLimit.status === "limited") {
+    return rateLimitExceededResponse(rateLimit.retryAfterSeconds, "Google login");
+  }
+
   const env = getEnv();
   const state = crypto.randomBytes(32).toString("hex");
 

@@ -5,7 +5,7 @@ import { AdminDashboard } from "@/components/AdminDashboard";
 
 async function AdminGate() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || user.isSuspended || user.role !== "ADMIN") {
     redirect("/");
   }
 

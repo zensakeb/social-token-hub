@@ -1,13 +1,20 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { cookies } from "next/headers";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import {
   OAUTH_STATE_COOKIE_NAME,
+  createUserSession,
   setSessionCookie,
-  signSessionToken,
 } from "@/lib/auth";
+import {
+  extractRequestIdFromHeaders,
+  tryWriteAuditLog,
+  writeAuditLog,
+} from "@/lib/audit";
+import { extractTrustedAuditIp } from "@/lib/rate-limit";
 
 interface GoogleTokenResponse {
   access_token?: string;
@@ -33,6 +40,9 @@ export async function GET(request: NextRequest) {
   await connection();
   const env = getEnv();
   const appUrl = env.NEXT_PUBLIC_APP_URL;
+  const ipAddress = extractTrustedAuditIp(request);
+  const userAgent = request.headers.get("user-agent") ?? null;
+  const requestId = extractRequestIdFromHeaders(request.headers);
 
   const cookieStore = await cookies();
   const expectedState = cookieStore.get(OAUTH_STATE_COOKIE_NAME)?.value;
@@ -44,10 +54,36 @@ export async function GET(request: NextRequest) {
   const returnedState = searchParams.get("state");
 
   if (oauthError || !code || !returnedState || !expectedState) {
+    await tryWriteAuditLog({
+      action: "AUTH_LOGIN_DENIED",
+      entityType: "AUTH",
+      outcome: "DENIED",
+      requestId,
+      ipAddress,
+      userAgent,
+      metadata: {
+        provider: "google",
+        reason: "google_oauth_failed",
+        statusCode: 302,
+      },
+    });
     return NextResponse.redirect(`${appUrl}/?authError=google_oauth_failed`);
   }
 
   if (!timingSafeEqualString(returnedState, expectedState)) {
+    await tryWriteAuditLog({
+      action: "AUTH_LOGIN_DENIED",
+      entityType: "AUTH",
+      outcome: "DENIED",
+      requestId,
+      ipAddress,
+      userAgent,
+      metadata: {
+        provider: "google",
+        reason: "invalid_oauth_state",
+        statusCode: 302,
+      },
+    });
     return NextResponse.redirect(`${appUrl}/?authError=invalid_oauth_state`);
   }
 
@@ -65,6 +101,19 @@ export async function GET(request: NextRequest) {
     });
 
     if (!tokenRes.ok) {
+      await tryWriteAuditLog({
+        action: "AUTH_LOGIN_DENIED",
+        entityType: "AUTH",
+        outcome: "DENIED",
+        requestId,
+        ipAddress,
+        userAgent,
+        metadata: {
+          provider: "google",
+          reason: "token_exchange_failed",
+          statusCode: 302,
+        },
+      });
       return NextResponse.redirect(
         `${appUrl}/?authError=token_exchange_failed`
       );
@@ -72,6 +121,19 @@ export async function GET(request: NextRequest) {
 
     const tokenData = (await tokenRes.json()) as GoogleTokenResponse;
     if (!tokenData.access_token) {
+      await tryWriteAuditLog({
+        action: "AUTH_LOGIN_DENIED",
+        entityType: "AUTH",
+        outcome: "DENIED",
+        requestId,
+        ipAddress,
+        userAgent,
+        metadata: {
+          provider: "google",
+          reason: "missing_access_token",
+          statusCode: 302,
+        },
+      });
       return NextResponse.redirect(
         `${appUrl}/?authError=missing_access_token`
       );
@@ -87,6 +149,19 @@ export async function GET(request: NextRequest) {
     );
 
     if (!userInfoRes.ok) {
+      await tryWriteAuditLog({
+        action: "AUTH_LOGIN_DENIED",
+        entityType: "AUTH",
+        outcome: "DENIED",
+        requestId,
+        ipAddress,
+        userAgent,
+        metadata: {
+          provider: "google",
+          reason: "userinfo_failed",
+          statusCode: 302,
+        },
+      });
       return NextResponse.redirect(`${appUrl}/?authError=userinfo_failed`);
     }
 
@@ -96,6 +171,19 @@ export async function GET(request: NextRequest) {
       typeof profile.sub !== "string" ||
       typeof profile.email !== "string"
     ) {
+      await tryWriteAuditLog({
+        action: "AUTH_LOGIN_DENIED",
+        entityType: "AUTH",
+        outcome: "DENIED",
+        requestId,
+        ipAddress,
+        userAgent,
+        metadata: {
+          provider: "google",
+          reason: "email_not_verified",
+          statusCode: 302,
+        },
+      });
       return NextResponse.redirect(`${appUrl}/?authError=email_not_verified`);
     }
 
@@ -111,64 +199,116 @@ export async function GET(request: NextRequest) {
         ? profile.picture.trim()
         : null;
 
-    let user = await prisma.user.findFirst({
-      where: {
-        OR: [{ googleSub }, { email: normalizedEmail }],
-      },
-    });
-
-    if (user) {
-      if (user.isSuspended) {
-        return NextResponse.redirect(`${appUrl}/?authError=account_suspended`);
-      }
-      const nextName = googleName ?? user.name;
-      const nextDisplayName = user.displayName ?? googleName;
-      const nextAvatarUrl = googlePicture ?? user.avatarUrl;
-
-      if (
-        user.googleSub !== googleSub ||
-        user.email !== normalizedEmail ||
-        user.name !== nextName ||
-        user.displayName !== nextDisplayName ||
-        user.avatarUrl !== nextAvatarUrl
-      ) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            googleSub,
-            email: normalizedEmail,
-            name: nextName,
-            displayName: nextDisplayName,
-            avatarUrl: nextAvatarUrl,
+    const txResult = await prisma.$transaction(
+      async (tx) => {
+        let user = await tx.user.findFirst({
+          where: {
+            OR: [{ googleSub }, { email: normalizedEmail }],
           },
         });
-      }
-    } else {
-      user = await prisma.user.create({
-        data: {
-          email: normalizedEmail,
-          googleSub,
-          name: googleName,
-          displayName: googleName,
-          avatarUrl: googlePicture,
-          role: "USER",
-          availableTokens: 0,
-          profileCompleted: false,
-          hasAcceptedLatestTerms: false,
+
+        if (user) {
+          if (user.isSuspended) {
+            return { suspendedUserId: user.id } as const;
+          }
+          const nextName = googleName ?? user.name;
+          const nextDisplayName = user.displayName ?? googleName;
+          const nextAvatarUrl = googlePicture ?? user.avatarUrl;
+
+          if (
+            user.googleSub !== googleSub ||
+            user.email !== normalizedEmail ||
+            user.name !== nextName ||
+            user.displayName !== nextDisplayName ||
+            user.avatarUrl !== nextAvatarUrl
+          ) {
+            user = await tx.user.update({
+              where: { id: user.id },
+              data: {
+                googleSub,
+                email: normalizedEmail,
+                name: nextName,
+                displayName: nextDisplayName,
+                avatarUrl: nextAvatarUrl,
+              },
+            });
+          }
+        } else {
+          user = await tx.user.create({
+            data: {
+              email: normalizedEmail,
+              googleSub,
+              name: googleName,
+              displayName: googleName,
+              avatarUrl: googlePicture,
+              role: "USER",
+              availableTokens: 0,
+              profileCompleted: false,
+              hasAcceptedLatestTerms: false,
+            },
+          });
+        }
+
+        const created = await createUserSession(
+          {
+            userId: user.id,
+            ipAddress,
+            userAgent,
+          },
+          tx
+        );
+
+        await writeAuditLog(
+          {
+            actorUserId: user.id,
+            affectedUserId: user.id,
+            action: "AUTH_GOOGLE_LOGIN_SUCCESS",
+            entityType: "USER_SESSION",
+            entityId: created.session.id,
+            outcome: "SUCCESS",
+            requestId,
+            ipAddress,
+            userAgent,
+            metadata: {
+              provider: "google",
+              sessionId: created.session.id,
+            },
+          },
+          tx
+        );
+
+        return { token: created.token } as const;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }
+    );
+
+    if ("suspendedUserId" in txResult) {
+      await tryWriteAuditLog({
+        actorUserId: txResult.suspendedUserId,
+        affectedUserId: txResult.suspendedUserId,
+        action: "AUTH_LOGIN_DENIED",
+        entityType: "USER",
+        entityId: txResult.suspendedUserId,
+        outcome: "DENIED",
+        requestId,
+        ipAddress,
+        userAgent,
+        metadata: {
+          provider: "google",
+          reason: "account_suspended",
+          statusCode: 302,
         },
       });
+      return NextResponse.redirect(`${appUrl}/?authError=account_suspended`);
     }
 
-    const sessionToken = await signSessionToken({
-      userId: user.id,
-      role: user.role,
-      email: user.email,
-      hasAcceptedLatestTerms: user.hasAcceptedLatestTerms,
-      profileCompleted: user.profileCompleted,
-    });
-    await setSessionCookie(sessionToken);
+    await setSessionCookie(txResult.token);
 
-    return NextResponse.redirect(`${appUrl}/`);
+    return NextResponse.redirect(`${appUrl}/`, {
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
   } catch (error) {
     console.error("Google OAuth callback error:", error);
     return NextResponse.redirect(`${appUrl}/?authError=google_callback_error`);

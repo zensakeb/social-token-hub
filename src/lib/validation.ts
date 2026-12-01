@@ -149,6 +149,16 @@ export const socialHandlesSchema = z
     "Please provide at least one social media handle"
   );
 
+export const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, "OTP code must be 6 digits");
+
+export const optionalOnboardingOtpCodeSchema = z
+  .union([otpCodeSchema, z.literal("")])
+  .optional()
+  .transform((val) => (val === "" ? undefined : val));
+
 export const profileOnboardingSchema = z.object({
   displayName: z
     .string()
@@ -177,6 +187,7 @@ export const profileOnboardingSchema = z.object({
       (val) => val === true,
       "You must agree to the Platform Terms & Token Rules"
     ),
+  otpCode: optionalOnboardingOtpCodeSchema,
 });
 
 export const profileUpdateSchema = z.object({
@@ -189,11 +200,6 @@ export const profileUpdateSchema = z.object({
   bkashNumber: bdPhoneSchema,
   socialHandles: socialHandlesSchema,
 });
-
-export const otpCodeSchema = z
-  .string()
-  .trim()
-  .regex(/^\d{6}$/, "OTP code must be 6 digits");
 
 export const sendOtpSchema = z.object({
   purpose: z.enum(["REGISTER", "DEPOSIT", "WITHDRAWAL"]),

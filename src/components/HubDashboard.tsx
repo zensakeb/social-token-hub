@@ -21,7 +21,7 @@ import {
 type UserRole = "USER" | "BUYER" | "ADMIN";
 type ActionType = "FOLLOW" | "LIKE" | "COMMENT" | "SHARE";
 type PromotionActionType = "LIKE" | "COMMENT" | "SHARE" | "FOLLOW";
-type OtpPurpose = "DEPOSIT" | "WITHDRAWAL";
+type OtpPurpose = "REGISTER" | "DEPOSIT" | "WITHDRAWAL";
 type WorkspaceTab = "earn" | "promote" | "wallet";
 type HistoryTab = "deposits" | "withdrawals";
 
@@ -46,6 +46,7 @@ interface UserInfo {
   availableTokens: number;
   profileCompleted: boolean;
   hasAcceptedLatestTerms: boolean;
+  registerOtpVerified?: boolean;
   isSuspended?: boolean;
   createdAt: string;
 }
@@ -60,15 +61,15 @@ interface CampaignItem {
   previewImageUrl: string | null;
   previewTitle: string | null;
   rewardTokens: number;
-  feeTokens: number;
+  feeTokens?: number;
   platformFeeTokens?: number;
   totalTasks: number;
   completedTasks: number;
   escrowTokens?: number;
-  lockedTokens: number;
+  lockedTokens?: number;
   status: string;
   createdAt: string;
-  buyerPhoneMasked: string;
+  buyerPhoneMasked?: string;
   isOwner: boolean;
   hasClaimed?: boolean;
 }
@@ -621,6 +622,12 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   const [onbHandles, setOnbHandles] = useState<SocialHandles>({});
   const [acknowledgePlatformRisk, setAcknowledgePlatformRisk] = useState(false);
   const [acknowledgeTokenRules, setAcknowledgeTokenRules] = useState(false);
+  const [onbOtpCode, setOnbOtpCode] = useState("");
+  const [onbOtpCooldown, setOnbOtpCooldown] = useState(0);
+  const [onbOtpSentEmail, setOnbOtpSentEmail] = useState<string | null>(null);
+  const [onbOtpError, setOnbOtpError] = useState<string | null>(null);
+  const [onbOtpExpiresAt, setOnbOtpExpiresAt] = useState<number | null>(null);
+  const [onbOtpRemainingSec, setOnbOtpRemainingSec] = useState(0);
 
   // Profile Edit Modal state
   const [editDisplayName, setEditDisplayName] = useState("");
@@ -693,10 +700,7 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   }, []);
 
   const fetchDashboardState = useCallback(async () => {
-    const [meRes, campRes] = await Promise.all([
-      fetch("/api/auth/me", { cache: "no-store" }),
-      fetch("/api/campaigns", { cache: "no-store" }),
-    ]);
+    const meRes = await fetch("/api/auth/me", { cache: "no-store" });
 
     let nextUser: UserInfo | null = null;
     let nextConfig: HubConfig | null = null;
@@ -710,9 +714,15 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       nextConfig = meData.config ?? null;
 
       if (nextUser && !nextUser.isSuspended) {
-        const [wdRes, depRes] = await Promise.all([
+        const isUserActivated = Boolean(
+          nextUser.profileCompleted && nextUser.hasAcceptedLatestTerms
+        );
+        const [wdRes, depRes, campRes] = await Promise.all([
           fetch("/api/withdrawals", { cache: "no-store" }),
           fetch("/api/deposits", { cache: "no-store" }),
+          isUserActivated
+            ? fetch("/api/campaigns", { cache: "no-store" })
+            : Promise.resolve(null),
         ]);
         if (wdRes.ok) {
           const wdData = await wdRes.json();
@@ -722,12 +732,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           const depData = await depRes.json();
           nextDeposits = depData.deposits ?? [];
         }
+        if (campRes?.ok) {
+          const campData = await campRes.json();
+          nextCampaigns = campData.campaigns ?? [];
+        }
       }
-    }
-
-    if (campRes.ok) {
-      const campData = await campRes.json();
-      nextCampaigns = campData.campaigns ?? [];
     }
 
     return {
@@ -829,15 +838,34 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   }, [fetchDashboardState, hydrateUserForms]);
 
   useEffect(() => {
-    if (depositOtpCooldown <= 0 && withdrawOtpCooldown <= 0) {
+    if (
+      onbOtpCooldown <= 0 &&
+      onbOtpRemainingSec <= 0 &&
+      depositOtpCooldown <= 0 &&
+      withdrawOtpCooldown <= 0
+    ) {
       return;
     }
     const timer = setInterval(() => {
+      setOnbOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setDepositOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       setWithdrawOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+      if (onbOtpExpiresAt !== null) {
+        const remaining = Math.max(
+          0,
+          Math.ceil((onbOtpExpiresAt - Date.now()) / 1000)
+        );
+        setOnbOtpRemainingSec(remaining);
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [depositOtpCooldown, withdrawOtpCooldown]);
+  }, [
+    onbOtpCooldown,
+    onbOtpRemainingSec,
+    onbOtpExpiresAt,
+    depositOtpCooldown,
+    withdrawOtpCooldown,
+  ]);
 
   useEffect(() => {
     if (!user || activeTab !== "promote") {
@@ -935,6 +963,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
   async function handleOnboardingSubmit(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
+    setOnbOtpError(null);
+    const needsRegisterOtp =
+      !user?.hasAcceptedLatestTerms || user?.registerOtpVerified === false;
     setSubmitting("onboarding");
     try {
       const res = await fetch("/api/profile/onboarding", {
@@ -949,11 +980,19 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
           termsVersion: riskDisclosure.version,
           acknowledgePlatformRisk,
           acknowledgeTokenRules,
+          ...(needsRegisterOtp ? { otpCode: onbOtpCode } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         const detail = data.details?.[0]?.message || data.error;
+        if (
+          needsRegisterOtp &&
+          typeof detail === "string" &&
+          /otp|code|expired|attempt/i.test(detail)
+        ) {
+          setOnbOtpError(detail);
+        }
         setBanner({
           type: "error",
           text: detail || "Could not complete profile onboarding",
@@ -961,6 +1000,11 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
         return;
       }
       setUser(data.user);
+      setOnbOtpCode("");
+      setOnbOtpSentEmail(null);
+      setOnbOtpError(null);
+      setOnbOtpExpiresAt(null);
+      setOnbOtpRemainingSec(0);
       hydrateUserForms(data.user);
       setBanner({
         type: "success",
@@ -1045,6 +1089,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
   async function handleSendOtp(purpose: OtpPurpose) {
     setBanner(null);
+    if (purpose === "REGISTER") {
+      setOnbOtpError(null);
+    }
     setSubmitting(`otp:${purpose}`);
     try {
       const res = await fetch("/api/otp/send", {
@@ -1055,11 +1102,16 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       const data = await res.json();
       if (!res.ok) {
         if (typeof data.retryAfterSeconds === "number") {
-          if (purpose === "DEPOSIT") {
+          if (purpose === "REGISTER") {
+            setOnbOtpCooldown(data.retryAfterSeconds);
+          } else if (purpose === "DEPOSIT") {
             setDepositOtpCooldown(data.retryAfterSeconds);
           } else {
             setWithdrawOtpCooldown(data.retryAfterSeconds);
           }
+        }
+        if (purpose === "REGISTER") {
+          setOnbOtpError(data.error || "Failed to send OTP");
         }
         setBanner({
           type: "error",
@@ -1069,7 +1121,13 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
       }
 
       const cooldown = Number(data.cooldownSeconds ?? 60);
-      if (purpose === "DEPOSIT") {
+      if (purpose === "REGISTER") {
+        const expiresInSeconds = Number(data.expiresInSeconds ?? 300);
+        setOnbOtpCooldown(cooldown);
+        setOnbOtpSentEmail(data.email ?? user?.email ?? null);
+        setOnbOtpExpiresAt(Date.now() + expiresInSeconds * 1000);
+        setOnbOtpRemainingSec(expiresInSeconds);
+      } else if (purpose === "DEPOSIT") {
         setDepositOtpCooldown(cooldown);
       } else {
         setWithdrawOtpCooldown(cooldown);
@@ -1296,6 +1354,9 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
 
   const isActivated = Boolean(
     user?.profileCompleted && user?.hasAcceptedLatestTerms
+  );
+  const needsRegisterOtp = Boolean(
+    user && (!user.hasAcceptedLatestTerms || user.registerOtpVerified === false)
   );
   const activeTaskCount = campaigns.filter(
     (c) => c.status === "ACTIVE" && c.completedTasks < c.totalTasks
@@ -1760,6 +1821,71 @@ export function HubDashboard({ riskDisclosure }: HubDashboardProps) {
                     <span>{riskDisclosure.checkboxes.acceptTermsLabel}</span>
                   </label>
                 </div>
+
+                {needsRegisterOtp && (
+                  <div className="rounded-xl border border-slate-200/80 bg-white p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Gmail 6-Digit OTP
+                      </label>
+                      <button
+                        type="button"
+                        disabled={
+                          user.isSuspended ||
+                          onbOtpCooldown > 0 ||
+                          submitting === "otp:REGISTER"
+                        }
+                        onClick={() => handleSendOtp("REGISTER")}
+                        className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                      >
+                        {submitting === "otp:REGISTER"
+                          ? "Sending..."
+                          : onbOtpCooldown > 0
+                            ? `Resend in ${onbOtpCooldown}s`
+                            : onbOtpSentEmail
+                              ? "Resend OTP to Gmail"
+                              : "Send OTP to Gmail"}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      minLength={6}
+                      maxLength={6}
+                      pattern="\d{6}"
+                      placeholder="123456"
+                      value={onbOtpCode}
+                      onChange={(e) => {
+                        setOnbOtpCode(e.target.value);
+                        if (onbOtpError) setOnbOtpError(null);
+                      }}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-widest text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    />
+                    {onbOtpError ? (
+                      <p className="mt-1.5 text-[11px] font-medium text-rose-600">
+                        {onbOtpError}
+                      </p>
+                    ) : onbOtpSentEmail && onbOtpRemainingSec > 0 ? (
+                      <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                        OTP sent to {onbOtpSentEmail}. Expires in{" "}
+                        {onbOtpRemainingSec}s.
+                      </p>
+                    ) : onbOtpSentEmail && onbOtpRemainingSec === 0 ? (
+                      <p className="mt-1.5 text-[11px] font-medium text-rose-600">
+                        OTP expired. Request a new code to your Gmail.
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] text-slate-500">
+                        We will email a single-use 6-digit verification code to{" "}
+                        <span className="font-medium text-slate-700">
+                          {user.email}
+                        </span>
+                        .
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="submit"

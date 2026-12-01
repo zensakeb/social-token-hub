@@ -3,14 +3,27 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import {
+  createUserSession,
   getSession,
+  revokeOwnedSession,
   setSessionCookie,
-  signSessionToken,
 } from "@/lib/auth";
+import { extractRequestIdFromHeaders, writeAuditLog } from "@/lib/audit";
 import { executeLedgerEntry } from "@/lib/ledger";
 import { verifyAndConsumeEmailOtp } from "@/lib/otp";
-import { extractClientIp } from "@/lib/rate-limit";
+import {
+  enforceRateLimit,
+  extractRateLimitIpBucket,
+  extractTrustedAuditIp,
+  rateLimitExceededResponse,
+  rateLimitUnavailableResponse,
+} from "@/lib/rate-limit";
+import { requireJsonContentType } from "@/lib/request-content-type";
 import { registrationConsentSchema } from "@/lib/validation";
+
+const ACCEPT_TERMS_USER_LIMIT = 10;
+const ACCEPT_TERMS_IP_LIMIT = 60;
+const ACCEPT_TERMS_WINDOW_MS = 15 * 60 * 1000;
 
 class AcceptTermsError extends Error {
   readonly statusCode: number;
@@ -32,6 +45,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const contentTypeError = requireJsonContentType(request);
+    if (contentTypeError) {
+      return contentTypeError;
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = registrationConsentSchema.safeParse(body);
     if (!parsed.success) {
@@ -49,11 +67,60 @@ export async function POST(request: NextRequest) {
 
     const env = getEnv();
     const { termsVersion, otpCode } = parsed.data;
-    const ipAddress = extractClientIp(request);
+    const ipAddress = extractTrustedAuditIp(request);
+    const ipBucket = extractRateLimitIpBucket(request);
     const userAgent = request.headers.get("user-agent") ?? undefined;
+    const requestId = extractRequestIdFromHeaders(request.headers);
+
+    if (!ipBucket || !ipAddress) {
+      return rateLimitUnavailableResponse();
+    }
+
+    const rateLimit = await enforceRateLimit({
+      rules: [
+        {
+          mode: "sliding",
+          scope: "accept_terms:user",
+          identifier: session.userId,
+          limit: ACCEPT_TERMS_USER_LIMIT,
+          windowMs: ACCEPT_TERMS_WINDOW_MS,
+        },
+        {
+          mode: "sliding",
+          scope: "accept_terms:ip",
+          identifier: ipBucket,
+          limit: ACCEPT_TERMS_IP_LIMIT,
+          windowMs: ACCEPT_TERMS_WINDOW_MS,
+        },
+      ],
+      onBackendError: "fail-closed",
+    });
+
+    if (rateLimit.status === "unavailable") {
+      return rateLimitUnavailableResponse();
+    }
+    if (rateLimit.status === "limited") {
+      return rateLimitExceededResponse(
+        rateLimit.retryAfterSeconds,
+        "terms verification"
+      );
+    }
 
     const result = await prisma.$transaction(
       async (tx) => {
+        const lockedSessions = await tx.$queryRaw<
+          Array<{ id: string; revokedAt: Date | null; expiresAt: Date }>
+        >`SELECT id, "revokedAt", "expiresAt" FROM "UserSession" WHERE id = ${session.sessionId} AND "userId" = ${session.userId} FOR UPDATE`;
+
+        const lockedSession = lockedSessions[0];
+        if (
+          !lockedSession ||
+          lockedSession.revokedAt !== null ||
+          new Date(lockedSession.expiresAt).getTime() <= Date.now()
+        ) {
+          throw new AcceptTermsError("Session is no longer active", 401);
+        }
+
         const existing = await tx.user.findUnique({
           where: { id: session.userId },
         });
@@ -70,6 +137,25 @@ export async function POST(request: NextRequest) {
           tx
         );
         if (!otpCheck.ok) {
+          await writeAuditLog(
+            {
+              actorUserId: existing.id,
+              affectedUserId: existing.id,
+              action: "AUTH_TERMS_OTP_DENIED",
+              entityType: "USER",
+              entityId: existing.id,
+              outcome: "DENIED",
+              requestId,
+              ipAddress,
+              userAgent,
+              metadata: {
+                purpose: "REGISTER",
+                reason: "OTP_VERIFICATION_FAILED",
+                statusCode: otpCheck.status,
+              },
+            },
+            tx
+          );
           return { otpError: otpCheck };
         }
 
@@ -101,27 +187,71 @@ export async function POST(request: NextRequest) {
           availableTokens = ledger.availableTokens;
         }
 
-        return {
-          user: {
-            id: updatedUser.id,
-            email: updatedUser.email,
-            name: updatedUser.name,
-            displayName: updatedUser.displayName,
-            avatarUrl: updatedUser.avatarUrl,
-            phone: updatedUser.phone,
-            bkashNumber: updatedUser.bkashNumber,
-            socialHandles: updatedUser.socialHandles,
-            role: updatedUser.role,
-            availableTokens,
-            profileCompleted: updatedUser.profileCompleted,
-            hasAcceptedLatestTerms: updatedUser.hasAcceptedLatestTerms,
-            isSuspended: updatedUser.isSuspended,
-            createdAt: updatedUser.createdAt,
+        const revoked = await revokeOwnedSession(
+          {
+            sessionId: session.sessionId,
+            userId: existing.id,
+            reason: "SESSION_ROTATED_TERMS",
           },
-          consent: {
-            id: consent.id,
-            termsVersion: consent.termsVersion,
-            acceptedAt: consent.acceptedAt,
+          tx
+        );
+        if (!revoked.revoked) {
+          throw new AcceptTermsError("Session is no longer active", 401);
+        }
+
+        const nextSession = await createUserSession(
+          {
+            userId: existing.id,
+            ipAddress,
+            userAgent,
+          },
+          tx
+        );
+
+        await writeAuditLog(
+          {
+            actorUserId: existing.id,
+            affectedUserId: existing.id,
+            action: "AUTH_TERMS_ACCEPTED",
+            entityType: "USER_SESSION",
+            entityId: nextSession.session.id,
+            outcome: "SUCCESS",
+            requestId,
+            ipAddress,
+            userAgent,
+            metadata: {
+              termsVersion,
+              sessionId: nextSession.session.id,
+              revokeReason: "SESSION_ROTATED_TERMS",
+            },
+          },
+          tx
+        );
+
+        return {
+          token: nextSession.token,
+          responseBody: {
+            user: {
+              id: updatedUser.id,
+              email: updatedUser.email,
+              name: updatedUser.name,
+              displayName: updatedUser.displayName,
+              avatarUrl: updatedUser.avatarUrl,
+              phone: updatedUser.phone,
+              bkashNumber: updatedUser.bkashNumber,
+              socialHandles: updatedUser.socialHandles,
+              role: updatedUser.role,
+              availableTokens,
+              profileCompleted: updatedUser.profileCompleted,
+              hasAcceptedLatestTerms: updatedUser.hasAcceptedLatestTerms,
+              isSuspended: updatedUser.isSuspended,
+              createdAt: updatedUser.createdAt,
+            },
+            consent: {
+              id: consent.id,
+              termsVersion: consent.termsVersion,
+              acceptedAt: consent.acceptedAt,
+            },
           },
         };
       },
@@ -135,16 +265,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const refreshedToken = await signSessionToken({
-      userId: result.user.id,
-      role: result.user.role,
-      email: result.user.email,
-      hasAcceptedLatestTerms: true,
-      profileCompleted: result.user.profileCompleted,
-    });
-    await setSessionCookie(refreshedToken);
+    await setSessionCookie(result.token);
 
-    return NextResponse.json(result, { status: 200 });
+    return NextResponse.json(result.responseBody, {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
   } catch (error) {
     if (error instanceof AcceptTermsError) {
       return NextResponse.json(

@@ -19,6 +19,10 @@ export function clearIdleSessionStorage(): void {
   }
 }
 
+export function shouldTriggerLogoutOnPingStatus(status: number): boolean {
+  return status === 401;
+}
+
 interface IdleLogoutGuardProps {
   onIdleLogout: () => void | Promise<void>;
 }
@@ -90,7 +94,7 @@ export function IdleLogoutGuard({ onIdleLogout }: IdleLogoutGuardProps) {
           method: "POST",
           cache: "no-store",
         });
-        if (res.status === 401) {
+        if (shouldTriggerLogoutOnPingStatus(res.status)) {
           await triggerLogout("idle");
         }
       } catch {

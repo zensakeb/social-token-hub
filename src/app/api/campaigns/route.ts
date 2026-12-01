@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { getCurrentUser, getSession } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { getEnv } from "@/lib/env";
 import {
   CAMPAIGN_FEE_CAP_TOKENS,
@@ -53,11 +53,31 @@ function sanitizePreviewTitle(title: string | null): string | null {
   return cleaned.length > 0 ? cleaned.slice(0, 200) : null;
 }
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+} as const;
+
 export async function GET() {
   await connection();
   try {
     const env = getEnv();
-    const session = await getSession({ refresh: true });
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (!user.profileCompleted || !user.hasAcceptedLatestTerms) {
+      return NextResponse.json(
+        {
+          error:
+            "Complete profile setup and accept the Terms & Risk Disclosure before viewing campaigns",
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
 
     const campaigns = await prisma.campaign.findMany({
       orderBy: { createdAt: "desc" },
@@ -66,22 +86,24 @@ export async function GET() {
         buyer: {
           select: { phone: true, email: true },
         },
-        claims: session
-          ? {
-              where: { workerId: session.userId },
-              select: { id: true, status: true },
-            }
-          : false,
+        claims: {
+          where: { workerId: user.id },
+          select: { id: true, status: true },
+        },
       },
     });
+
+    const isAdmin = user.role === "ADMIN";
 
     return NextResponse.json(
       {
         campaigns: campaigns.map((c) => {
-          const isOwner = session?.userId === c.buyerId;
+          const isOwner = user.id === c.buyerId;
+          const canViewBuyerFields = isOwner || isAdmin;
+
           return {
             id: c.id,
-            creatorHandle: isOwner
+            creatorHandle: canViewBuyerFields
               ? c.creatorHandle
               : maskCreatorHandle(c.creatorHandle),
             platform: c.platform,
@@ -91,17 +113,21 @@ export async function GET() {
             previewImageUrl: c.previewImageUrl,
             previewTitle: sanitizePreviewTitle(c.previewTitle),
             rewardTokens: c.rewardTokens,
-            feeTokens: c.feeTokens,
-            platformFeeTokens: c.platformFeeTokens,
             totalTasks: c.totalTasks,
             completedTasks: c.completedTasks,
-            escrowTokens: c.escrowTokens,
-            lockedTokens: c.lockedTokens,
             status: c.status,
             createdAt: c.createdAt,
-            buyerPhoneMasked: maskIdentifier(c.buyer.phone, c.buyer.email),
             isOwner,
             hasClaimed: Array.isArray(c.claims) && c.claims.length > 0,
+            ...(canViewBuyerFields
+              ? {
+                  feeTokens: c.feeTokens,
+                  platformFeeTokens: c.platformFeeTokens,
+                  escrowTokens: c.escrowTokens,
+                  lockedTokens: c.lockedTokens,
+                  buyerPhoneMasked: maskIdentifier(c.buyer.phone, c.buyer.email),
+                }
+              : {}),
           };
         }),
         config: {
@@ -110,13 +136,13 @@ export async function GET() {
           tokenToBdtRate: env.TOKEN_TO_BDT_RATE,
         },
       },
-      { status: 200 }
+      { status: 200, headers: NO_STORE_HEADERS }
     );
   } catch (error) {
     console.error("List campaigns error:", error);
     return NextResponse.json(
       { error: "Failed to load campaigns" },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
