@@ -71,6 +71,12 @@ enum WithdrawalStatus {
   REJECTED
 }
 
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  ERROR
+}
+
 model User {
   id                     String              @id @default(uuid())
   email                  String              @unique
@@ -96,6 +102,47 @@ model User {
   ledgerEntries          LedgerEntry[]
   withdrawals            WithdrawalRequest[]
   otpChallenges          EmailOtpChallenge[]
+  sessions               UserSession[]
+  actorAuditLogs         AuditLog[]          @relation("AuditActor")
+  affectedAuditLogs      AuditLog[]          @relation("AuditAffectedUser")
+}
+
+model UserSession {
+  id           String    @id @default(uuid())
+  userId       String
+  expiresAt    DateTime
+  lastActiveAt DateTime  @default(now())
+  revokedAt    DateTime?
+  revokeReason String?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id             String       @id @default(uuid())
+  actorUserId    String?
+  affectedUserId String?
+  action         String
+  entityType     String
+  entityId       String?
+  outcome        AuditOutcome
+  ipAddress      String?
+  userAgent      String?
+  requestId      String
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  actor          User?        @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  affectedUser   User?        @relation("AuditAffectedUser", fields: [affectedUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([affectedUserId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
 }
 
 model EmailOtpChallenge {
